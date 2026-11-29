@@ -249,7 +249,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('add product supports numeric sizes', (
+  testWidgets('add product size and colour pills toggle', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(800, 1100);
@@ -260,18 +260,27 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: AddProductPage()));
     await tester.pumpAndSettle();
 
-    final size32 = find.byKey(const Key('productSize32'));
-    await tester.ensureVisible(size32);
-    await tester.tap(size32);
+    final sizeL = find.byKey(const Key('sizePill-L'));
+    await tester.ensureVisible(sizeL);
+    await tester.tap(sizeL);
     await tester.pumpAndSettle();
 
     final sizeMaterial = tester.widget<Material>(
-      find.descendant(of: size32, matching: find.byType(Material)).first,
+      find.descendant(of: sizeL, matching: find.byType(Material)).first,
     );
-    expect(sizeMaterial.color, ShopColors.primary);
+    // L starts selected (primary); tapping it deselects to the pale background.
+    expect(sizeMaterial.color, ShopColors.pale);
+
+    final colourOrange = find.byKey(const Key('colourPill-Orange'));
+    await tester.ensureVisible(colourOrange);
+    await tester.tap(colourOrange);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Variant Initial Stock Matrix'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('add product accepts comma decimals and submits valid details', (
+  testWidgets('add product accepts comma decimals and submits the variant matrix', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(800, 1100);
@@ -303,7 +312,7 @@ void main() {
       find.byKey(const Key('addProductSkuField')),
       'TEST-SHIRT-001',
     );
-    await tester.tap(find.text('Save Product'));
+    await tester.tap(find.text('Save Product & Variants'));
     await tester.pumpAndSettle();
 
     expect(find.text('Inventory'), findsOneWidget);
@@ -312,6 +321,8 @@ void main() {
     expect(request['sku'], 'TEST-SHIRT-001');
     expect(request['cost'], 12.5);
     expect(request['price'], 19.99);
+    // 5 default sizes × 3 default colours = 15 variant combinations.
+    expect((request['variants'] as List).length, 15);
   });
 
   testWidgets(

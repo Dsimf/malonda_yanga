@@ -125,6 +125,12 @@ class PasswordUpdate(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class ProductVariantInput(BaseModel):
+    size: str = Field(default="", max_length=40)
+    color: str = Field(default="", max_length=80)
+    stock: int = Field(default=0, ge=0)
+
+
 class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     category: str = Field(min_length=1, max_length=100)
@@ -136,6 +142,25 @@ class ProductCreate(BaseModel):
     price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     quantity: int = Field(ge=0)
     supplier_name: str = Field(default="", max_length=160)
+    # New variant hierarchy: when provided, one product_variants row is created
+    # per entry and products.quantity becomes the sum of their stock.
+    variants: list[ProductVariantInput] = Field(default_factory=list)
+
+
+class VariantCreate(BaseModel):
+    size: str = Field(default="", max_length=40)
+    color: str = Field(default="", max_length=80)
+    stock: int = Field(default=0, ge=0)
+
+
+class VariantStockUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stock: int | None = Field(default=None, ge=0)
+    delta: int | None = Field(default=None)
+    reason: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=240)
+    actor: str = Field(default="", max_length=120)
 
 
 class ProductUpdate(BaseModel):
@@ -183,6 +208,7 @@ class SaleItem(BaseModel):
     quantity: int = Field(gt=0)
     size: str | None = None
     color: str | None = None
+    variant_id: str | None = None
 
 
 SALE_TYPES = ("Online", "Walk-in")
@@ -1011,7 +1037,139 @@ async def products(
     }
     if search and search.strip():
         params["name"] = f"ilike.*{search.strip()}*"
-    return await _table("GET", "products", token, params=params)
+    rows = await _table("GET", "products", token, params=params)
+    await _attach_variants(rows, token)
+    return rows
+
+
+async def _attach_variants(
+    rows: list[dict[str, Any]], token: str
+) -> None:
+    """Nests each product's variants under a `variants` key (in place).
+
+    A missing product_variants table (migration not applied yet) is treated as
+    "no variants" so the endpoint never breaks an older database.
+    """
+    ids = [str(row["id"]) for row in rows if row.get("id")]
+    variants_by_product: dict[str, list[dict[str, Any]]] = {}
+    if ids:
+        try:
+            variants = await _table(
+                "GET",
+                "product_variants",
+                token,
+                params={
+                    "select": "*",
+                    "product_id": f"in.({','.join(ids)})",
+                    "order": "created_at.asc",
+                },
+            )
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+            variants = []
+        for variant in variants or []:
+            key = str(variant.get("product_id"))
+            variants_by_product.setdefault(key, []).append(variant)
+    for row in rows:
+        row["variants"] = variants_by_product.get(str(row.get("id")), [])
+
+
+async def _sync_product_quantity(
+    product_id: str, shop_id: str, token: str
+) -> None:
+    """Recomputes products.quantity as the sum of its variant stock."""
+    try:
+        variants = await _table(
+            "GET",
+            "product_variants",
+            token,
+            params={
+                "select": "stock",
+                "product_id": f"eq.{product_id}",
+                "shop_id": f"eq.{shop_id}",
+            },
+        )
+    except HTTPException:
+        return
+    total = sum(int(v.get("stock") or 0) for v in variants or [])
+    await _table(
+        "PATCH",
+        "products",
+        token,
+        params={
+            "id": f"eq.{product_id}",
+            "shop_id": f"eq.{shop_id}",
+            "select": "id",
+        },
+        body={"quantity": total},
+    )
+
+
+@app.get("/categories")
+async def categories(
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> list[dict[str, Any]]:
+    """Main categories with product and unit counts for the inventory overview."""
+    shop = await _owned_shop(user, token)
+    rows = await _table(
+        "GET",
+        "products",
+        token,
+        params={"select": "category,quantity", "shop_id": f"eq.{shop['id']}"},
+    )
+    summary: dict[str, dict[str, Any]] = {}
+
+    def _bucket(name: str) -> dict[str, Any]:
+        return summary.setdefault(
+            name, {"name": name, "products": 0, "units": 0}
+        )
+
+    for row in rows or []:
+        name = (row.get("category") or "").strip() or "Uncategorized"
+        bucket = _bucket(name)
+        bucket["products"] += 1
+        bucket["units"] += int(row.get("quantity") or 0)
+    # Include categories created but not yet used by any product.
+    try:
+        created = await _table(
+            "GET",
+            "categories",
+            token,
+            params={"select": "name", "shop_id": f"eq.{shop['id']}"},
+        )
+        for row in created or []:
+            _bucket(str(row.get("name") or "").strip() or "Uncategorized")
+    except HTTPException:
+        pass
+    return sorted(
+        summary.values(),
+        key=lambda item: str(item["name"]).lower(),
+    )
+
+
+@app.post("/categories")
+async def create_category(
+    data: dict[str, Any],
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+    _: None = Depends(require_owner),
+) -> dict[str, Any]:
+    name = str(data.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Enter a category name.")
+    shop = await _owned_shop(user, token)
+    rows = await _table(
+        "POST",
+        "categories",
+        token,
+        params={"select": "*"},
+        body={"shop_id": shop["id"], "name": name},
+    )
+    if not rows:
+        raise HTTPException(status_code=502, detail="Supabase did not save the category.")
+    return rows[0]
 
 
 @app.post("/products")
@@ -1021,16 +1179,209 @@ async def create_product(
     token: str = Depends(_bearer_token),
 ) -> dict[str, Any]:
     shop = await _owned_shop(user, token)
+    payload = data.model_dump(mode="json", exclude={"variants"})
+    variants = data.variants
+    if variants:
+        payload["quantity"] = sum(v.stock for v in variants)
     rows = await _table(
         "POST",
         "products",
         token,
         params={"select": "*"},
-        body={**data.model_dump(mode="json"), "shop_id": shop["id"]},
+        body={**payload, "shop_id": shop["id"]},
     )
     if not rows:
         raise HTTPException(status_code=502, detail="Supabase did not save the product.")
+    product = rows[0]
+    product_id = str(product["id"])
+
+    # Always give the product at least one variant so the hierarchy invariant
+    # holds; fall back to the legacy single size/colour/quantity fields.
+    variant_rows = [
+        {"size": v.size, "color": v.color, "stock": v.stock} for v in variants
+    ] or [
+        {
+            "size": data.size,
+            "color": data.color,
+            "stock": data.quantity,
+        }
+    ]
+    try:
+        created = await _table(
+            "POST",
+            "product_variants",
+            token,
+            params={"select": "*"},
+            body=[
+                {
+                    **variant,
+                    "product_id": product_id,
+                    "shop_id": shop["id"],
+                }
+                for variant in variant_rows
+            ],
+        )
+        product["variants"] = created or []
+    except HTTPException as error:
+        if error.status_code == 404:
+            product["variants"] = []
+        else:
+            raise
+    return product
+
+
+@app.post("/products/{product_id}/variants")
+async def add_product_variant(
+    product_id: str,
+    data: VariantCreate,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+    _: None = Depends(require_owner),
+) -> dict[str, Any]:
+    """Adds a size/colour variant to a product and logs an initial movement."""
+    shop = await _owned_shop(user, token)
+    product_rows = await _table(
+        "GET",
+        "products",
+        token,
+        params={
+            "select": "id",
+            "id": f"eq.{product_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "limit": "1",
+        },
+    )
+    if not product_rows:
+        raise HTTPException(status_code=404, detail="Product not found.")
+    rows = await _table(
+        "POST",
+        "product_variants",
+        token,
+        params={"select": "*"},
+        body={
+            "product_id": product_id,
+            "shop_id": shop["id"],
+            "size": data.size,
+            "color": data.color,
+            "stock": data.stock,
+        },
+    )
+    if not rows:
+        raise HTTPException(status_code=502, detail="Supabase did not save the variant.")
+    if data.stock > 0:
+        await _table(
+            "POST",
+            "stock_movements",
+            token,
+            params={"select": "id"},
+            body={
+                "shop_id": shop["id"],
+                "product_id": product_id,
+                "variant_id": rows[0]["id"],
+                "movement_type": "restock",
+                "quantity_delta": data.stock,
+                "reason": "Initial variant stock",
+                "actor": "Owner",
+            },
+        )
+    await _sync_product_quantity(product_id, shop["id"], token)
     return rows[0]
+
+
+@app.patch("/products/{product_id}/variants/{variant_id}")
+async def adjust_variant_stock(
+    product_id: str,
+    variant_id: str,
+    data: VariantStockUpdate,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+    _: None = Depends(require_owner),
+) -> dict[str, Any]:
+    """Sets or adjusts a variant's stock and writes an audit movement."""
+    shop = await _owned_shop(user, token)
+    variant_rows = await _table(
+        "GET",
+        "product_variants",
+        token,
+        params={
+            "select": "*",
+            "id": f"eq.{variant_id}",
+            "product_id": f"eq.{product_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "limit": "1",
+        },
+    )
+    if not variant_rows:
+        raise HTTPException(status_code=404, detail="Variant not found.")
+    current = int(variant_rows[0].get("stock") or 0)
+    if data.stock is not None:
+        new_stock = data.stock
+    elif data.delta is not None:
+        new_stock = max(current + data.delta, 0)
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide either a new stock count or a delta.",
+        )
+    delta = new_stock - current
+    rows = await _table(
+        "PATCH",
+        "product_variants",
+        token,
+        params={
+            "id": f"eq.{variant_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "*",
+        },
+        body={"stock": new_stock},
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Variant not found.")
+    await _sync_product_quantity(product_id, shop["id"], token)
+    await _table(
+        "POST",
+        "stock_movements",
+        token,
+        params={"select": "id"},
+        body={
+            "shop_id": shop["id"],
+            "product_id": product_id,
+            "variant_id": variant_id,
+            "movement_type": "adjustment",
+            "quantity_delta": delta,
+            "reason": data.reason,
+            "note": data.note,
+            "actor": data.actor or "Owner",
+        },
+    )
+    return rows[0]
+
+
+@app.get("/products/{product_id}/stock-movements")
+async def list_stock_movements(
+    product_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> list[dict[str, Any]]:
+    shop = await _owned_shop(user, token)
+    try:
+        return await _table(
+            "GET",
+            "stock_movements",
+            token,
+            params={
+                "select": "*",
+                "product_id": f"eq.{product_id}",
+                "shop_id": f"eq.{shop['id']}",
+                "order": "created_at.desc",
+                "limit": str(limit),
+            },
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            return []
+        raise
 
 
 @app.patch("/products/{product_id}")
@@ -1057,6 +1408,43 @@ async def update_product(
     )
     if not rows:
         raise HTTPException(status_code=404, detail="Product not found.")
+    # Keep the primary variant in sync with legacy single-variant edits so the
+    # variant table never drifts from the product row.
+    variant_updates: dict[str, Any] = {}
+    if "size" in updates and updates["size"] is not None:
+        variant_updates["size"] = updates["size"]
+    if "color" in updates and updates["color"] is not None:
+        variant_updates["color"] = updates["color"]
+    if "quantity" in updates and updates["quantity"] is not None:
+        variant_updates["stock"] = updates["quantity"]
+    if variant_updates:
+        try:
+            variants = await _table(
+                "GET",
+                "product_variants",
+                token,
+                params={
+                    "select": "id",
+                    "product_id": f"eq.{product_id}",
+                    "shop_id": f"eq.{shop['id']}",
+                    "order": "created_at.asc",
+                    "limit": "1",
+                },
+            )
+        except HTTPException:
+            variants = []
+        if variants:
+            await _table(
+                "PATCH",
+                "product_variants",
+                token,
+                params={
+                    "id": f"eq.{variants[0]['id']}",
+                    "shop_id": f"eq.{shop['id']}",
+                    "select": "id",
+                },
+                body=variant_updates,
+            )
     return rows[0]
 
 
@@ -1407,16 +1795,49 @@ async def delete_sale(
         "GET",
         "sale_items",
         token,
-        params={"sale_id": f"eq.{sale_id}", "select": "product_id,quantity"},
+        params={
+            "sale_id": f"eq.{sale_id}",
+            "select": "product_id,variant_id,quantity",
+        },
     )
     sold: dict[str, int] = {}
     for item in items or []:
-        product_id = item.get("product_id")
-        if not product_id:
-            continue
+        # Restore the exact variant first (variant-aware stock).
+        variant_id = item.get("variant_id")
         try:
             quantity = int(item.get("quantity") or 0)
         except (TypeError, ValueError):
+            quantity = 0
+        if variant_id and quantity > 0:
+            variant_rows = await supabase_request(
+                "GET",
+                "/rest/v1/product_variants",
+                admin=True,
+                params={
+                    "id": f"eq.{variant_id}",
+                    "shop_id": f"eq.{shop['id']}",
+                    "select": "stock",
+                    "limit": "1",
+                },
+            )
+            if variant_rows:
+                try:
+                    current = int(variant_rows[0].get("stock") or 0)
+                except (TypeError, ValueError):
+                    current = 0
+                await supabase_request(
+                    "PATCH",
+                    "/rest/v1/product_variants",
+                    admin=True,
+                    params={
+                        "id": f"eq.{variant_id}",
+                        "shop_id": f"eq.{shop['id']}",
+                        "select": "id",
+                    },
+                    body={"stock": current + quantity},
+                )
+        product_id = item.get("product_id")
+        if not product_id:
             continue
         if quantity > 0:
             sold[str(product_id)] = sold.get(str(product_id), 0) + quantity

@@ -764,3 +764,356 @@ $$;
 
 revoke all on function public.pay_layby(uuid, numeric) from public, anon;
 grant execute on function public.pay_layby(uuid, numeric) to authenticated;
+
+-- ============================================================================
+-- Variant hierarchy upgrade
+-- ----------------------------------------------------------------------------
+-- The original schema stored size / colour / quantity directly on `products`.
+-- This upgrade introduces a structured
+--   Category -> Product (shared SKU) -> Variant (size x colour) -> Stock
+-- hierarchy while keeping `products.quantity` as a denormalised total so the
+-- dashboard, reports and any not-yet-migrated screen keep working unchanged.
+-- The whole block is idempotent and can be re-applied safely.
+-- ============================================================================
+
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  name text not null,
+  created_at timestamptz not null default now(),
+  unique (shop_id, name)
+);
+
+create table if not exists public.product_variants (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  product_id uuid not null references public.products(id) on delete cascade,
+  size text not null default '',
+  color text not null default '',
+  stock integer not null default 0 check (stock >= 0),
+  created_at timestamptz not null default now(),
+  unique (product_id, size, color)
+);
+
+create index if not exists product_variants_product_idx
+  on public.product_variants (product_id);
+create index if not exists product_variants_shop_idx
+  on public.product_variants (shop_id);
+
+create table if not exists public.stock_movements (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  product_id uuid references public.products(id) on delete set null,
+  variant_id uuid references public.product_variants(id) on delete set null,
+  movement_type text not null default 'adjustment',
+  quantity_delta integer not null default 0,
+  reason text not null default '',
+  note text not null default '',
+  actor text not null default '',
+  sale_id uuid references public.sales(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists stock_movements_product_idx
+  on public.stock_movements (product_id, created_at desc);
+create index if not exists stock_movements_variant_idx
+  on public.stock_movements (variant_id, created_at desc);
+create index if not exists stock_movements_shop_idx
+  on public.stock_movements (shop_id, created_at desc);
+
+-- POS lines can point at the exact variant that was sold so checkout deducts
+-- stock at the variant level.
+alter table public.sale_items
+  add column if not exists variant_id uuid
+  references public.product_variants(id) on delete set null;
+create index if not exists sale_items_variant_idx
+  on public.sale_items (variant_id);
+
+-- Migrate existing single-product rows into one variant each (idempotent).
+insert into public.product_variants (shop_id, product_id, size, color, stock)
+select p.shop_id, p.id, p.size, p.color, p.quantity
+from public.products p
+where not exists (
+  select 1 from public.product_variants v where v.product_id = p.id
+)
+on conflict (product_id, size, color) do nothing;
+
+-- Seed the categories table from existing products (idempotent).
+insert into public.categories (shop_id, name)
+select distinct p.shop_id, p.category
+from public.products p
+where coalesce(p.category, '') <> ''
+on conflict (shop_id, name) do nothing;
+
+alter table public.categories enable row level security;
+alter table public.product_variants enable row level security;
+alter table public.stock_movements enable row level security;
+
+grant select, insert, update, delete on public.categories to authenticated;
+grant select, insert, update, delete on public.product_variants to authenticated;
+grant select, insert, update, delete on public.stock_movements to authenticated;
+
+drop policy if exists "Shop owners manage categories" on public.categories;
+create policy "Shop owners manage categories" on public.categories
+  for all to authenticated
+  using (exists (
+    select 1 from public.shops
+    where shops.id = categories.shop_id and shops.owner_id = auth.uid()
+  ))
+  with check (exists (
+    select 1 from public.shops
+    where shops.id = categories.shop_id and shops.owner_id = auth.uid()
+  ));
+
+drop policy if exists "Shop members read categories" on public.categories;
+create policy "Shop members read categories" on public.categories
+  for select to authenticated using (
+    exists (
+      select 1 from public.shop_users
+      where shop_users.shop_id = categories.shop_id
+        and shop_users.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Shop owners manage product variants" on public.product_variants;
+create policy "Shop owners manage product variants" on public.product_variants
+  for all to authenticated
+  using (exists (
+    select 1 from public.shops
+    where shops.id = product_variants.shop_id and shops.owner_id = auth.uid()
+  ))
+  with check (exists (
+    select 1 from public.shops
+    where shops.id = product_variants.shop_id and shops.owner_id = auth.uid()
+  ));
+
+drop policy if exists "Shop members read product variants" on public.product_variants;
+create policy "Shop members read product_variants" on public.product_variants
+  for select to authenticated using (
+    exists (
+      select 1 from public.shop_users
+      where shop_users.shop_id = product_variants.shop_id
+        and shop_users.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Shop owners manage stock movements" on public.stock_movements;
+create policy "Shop owners manage stock movements" on public.stock_movements
+  for all to authenticated
+  using (exists (
+    select 1 from public.shops
+    where shops.id = stock_movements.shop_id and shops.owner_id = auth.uid()
+  ))
+  with check (exists (
+    select 1 from public.shops
+    where shops.id = stock_movements.shop_id and shops.owner_id = auth.uid()
+  ));
+
+drop policy if exists "Shop members read stock movements" on public.stock_movements;
+create policy "Shop members read stock movements" on public.stock_movements
+  for select to authenticated using (
+    exists (
+      select 1 from public.shop_users
+      where shop_users.shop_id = stock_movements.shop_id
+        and shop_users.user_id = auth.uid()
+    )
+  );
+
+-- Variant-aware checkout: deducts products.quantity (kept as the denormalised
+-- total) AND the exact product_variants row when a variant_id is supplied.
+-- Existing callers that omit variant_id keep the original product-level path.
+drop function if exists public.create_shop_sale(
+  uuid, numeric, text, jsonb, numeric, text, text, text, numeric, text
+);
+
+create or replace function public.create_shop_sale(
+  p_shop_id uuid,
+  p_discount_percent numeric,
+  p_payment_method text,
+  p_items jsonb,
+  p_layby_deposit numeric default 0,
+  p_customer_name text default '',
+  p_customer_phone text default '',
+  p_discount_type text default 'percent',
+  p_discount_value numeric default 0,
+  p_sale_type text default 'Walk-in'
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_item jsonb;
+  v_product public.products%rowtype;
+  v_variant public.product_variants%rowtype;
+  v_sale public.sales%rowtype;
+  v_quantity integer;
+  v_subtotal numeric(12, 2) := 0;
+  v_discount numeric(12, 2);
+  v_sale_type text;
+begin
+  if auth.uid() is null or not exists (
+    select 1 from public.shops where id = p_shop_id and owner_id = auth.uid()
+  ) and not exists (
+    select 1 from public.shop_users
+    where shop_users.shop_id = p_shop_id and shop_users.user_id = auth.uid()
+  ) then
+    raise exception 'Shop not found for the signed-in user.';
+  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'A sale must contain at least one item.';
+  end if;
+  if p_discount_percent < 0 or p_discount_percent > 100 then
+    raise exception 'Discount must be between zero and one hundred percent.';
+  end if;
+  if coalesce(trim(p_payment_method), '') = '' then
+    raise exception 'Payment method is required.';
+  end if;
+  v_sale_type := case
+    when lower(coalesce(p_sale_type, '')) like 'online%' then 'Online'
+    else 'Walk-in'
+  end;
+
+  -- Validate products, aggregate per-product quantities and build the subtotal.
+  for v_product in
+    select products.*
+    from public.products
+    where products.shop_id = p_shop_id
+      and products.id in (
+        select distinct (entry.item->>'product_id')::uuid
+        from jsonb_array_elements(p_items) as entry(item)
+      )
+    order by products.id
+    for update
+  loop
+    select coalesce(sum((item->>'quantity')::integer), 0)
+      into v_quantity
+      from jsonb_array_elements(p_items) as entry(item)
+      where (entry.item->>'product_id')::uuid = v_product.id;
+    if v_quantity <= 0 then
+      raise exception 'Item quantity must be greater than zero.';
+    end if;
+    if v_product.quantity < v_quantity then
+      raise exception 'Insufficient stock for product %.', v_product.name;
+    end if;
+    v_subtotal := v_subtotal + v_product.price * v_quantity;
+  end loop;
+
+  if exists (
+    select 1
+    from jsonb_array_elements(p_items) as entry(item)
+    where not exists (
+      select 1 from public.products
+      where id = (entry.item->>'product_id')::uuid and shop_id = p_shop_id
+    )
+  ) then
+    raise exception 'Product not found in this shop.';
+  end if;
+
+  -- Validate and deduct the exact variants referenced by the cart.
+  for v_variant in
+    select v.*
+    from public.product_variants v
+    where v.shop_id = p_shop_id
+      and v.id in (
+        select distinct (entry.item->>'variant_id')::uuid
+        from jsonb_array_elements(p_items) as entry(item)
+        where coalesce(entry.item->>'variant_id', '') <> ''
+      )
+    order by v.id
+    for update
+  loop
+    select coalesce(sum((item->>'quantity')::integer), 0)
+      into v_quantity
+      from jsonb_array_elements(p_items) as entry(item)
+      where coalesce(entry.item->>'variant_id', '') <> ''
+        and (entry.item->>'variant_id')::uuid = v_variant.id;
+    if v_quantity <= 0 then
+      raise exception 'Item quantity must be greater than zero.';
+    end if;
+    if v_variant.stock < v_quantity then
+      raise exception 'Insufficient stock for variant % / %.',
+        v_variant.size, v_variant.color;
+    end if;
+    update public.product_variants
+    set stock = stock - v_quantity
+    where id = v_variant.id;
+  end loop;
+
+  if p_discount_type = 'value' then
+    v_discount := least(round(greatest(p_discount_value, 0), 2), v_subtotal);
+  else
+    v_discount := round(v_subtotal * p_discount_percent / 100, 2);
+  end if;
+  insert into public.sales (
+    shop_id, subtotal, discount, total, payment_method, sale_type,
+    layby_deposit, layby_balance, layby_settled,
+    customer_name, customer_phone
+  )
+  values (
+    p_shop_id, v_subtotal, v_discount, v_subtotal - v_discount, p_payment_method, v_sale_type,
+    round(greatest(p_layby_deposit, 0), 2),
+    case
+      when lower(p_payment_method) = 'layby'
+      then greatest(round(v_subtotal - v_discount, 2) - round(greatest(p_layby_deposit, 0), 2), 0)
+      else 0
+    end,
+    false,
+    coalesce(trim(p_customer_name), ''),
+    coalesce(trim(p_customer_phone), '')
+  )
+  returning * into v_sale;
+
+  for v_item in select entry.item from jsonb_array_elements(p_items) as entry(item)
+  loop
+    v_quantity := (v_item->>'quantity')::integer;
+    select * into v_product
+    from public.products
+    where id = (v_item->>'product_id')::uuid and shop_id = p_shop_id;
+    insert into public.sale_items (
+      sale_id, product_id, product_name, quantity, unit_price, unit_cost,
+      size, color, variant_id
+    ) values (
+      v_sale.id, v_product.id, v_product.name, v_quantity, v_product.price,
+      v_product.cost, coalesce(v_item->>'size', v_product.size),
+      coalesce(v_item->>'color', v_product.color),
+      nullif(v_item->>'variant_id', '')::uuid
+    );
+  end loop;
+
+  update public.products as products
+  set quantity = products.quantity - items.quantity
+  from (
+    select (entry.item->>'product_id')::uuid as product_id,
+      sum((entry.item->>'quantity')::integer)::integer as quantity
+    from jsonb_array_elements(p_items) as entry(item)
+    group by (entry.item->>'product_id')::uuid
+  ) as items
+  where products.id = items.product_id and products.shop_id = p_shop_id;
+
+  -- Record a stock movement per variant line for the audit history.
+  insert into public.stock_movements (
+    shop_id, product_id, variant_id, movement_type, quantity_delta,
+    reason, note, actor, sale_id
+  )
+  select
+    p_shop_id,
+    (entry.item->>'product_id')::uuid,
+    nullif(entry.item->>'variant_id', '')::uuid,
+    'sale',
+    -((entry.item->>'quantity')::integer),
+    'Sale ' || v_sale.id::text,
+    '',
+    coalesce(trim(p_customer_name), ''),
+    v_sale.id
+  from jsonb_array_elements(p_items) as entry(item)
+  where coalesce(entry.item->>'variant_id', '') <> '';
+
+  return to_jsonb(v_sale);
+end;
+$$;
+
+revoke all on function public.create_shop_sale(uuid, numeric, text, jsonb, numeric, text, text, text, numeric, text)
+  from public, anon;
+grant execute on function public.create_shop_sale(uuid, numeric, text, jsonb, numeric, text, text, text, numeric, text)
+  to authenticated;

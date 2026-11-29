@@ -4,7 +4,8 @@ import 'pages/add_product_page.dart';
 import 'pages/employees_page.dart';
 import 'pages/expenses_page.dart';
 import 'pages/home_page.dart';
-import 'pages/inventory_page.dart' show InventoryPage, routeObserver;
+import 'pages/inventory_grouped_page.dart';
+import 'pages/inventory_page.dart' show routeObserver;
 import 'pages/inventory_report_page.dart';
 import 'pages/layby_page.dart';
 import 'pages/landing_page.dart';
@@ -15,6 +16,7 @@ import 'pages/sales_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/shop_registration_page.dart';
 import 'pages/suppliers_page.dart';
+import 'pages/variant_stock_page.dart';
 import 'services/urban7_branding.dart';
 import 'widgets/shop_ui.dart';
 
@@ -142,8 +144,11 @@ textTheme: TextTheme(
         '/register': (_) => const ShopRegistrationPage(),
         '/login': (_) => const LoginPage(),
         '/home': (_) => const HomePage(),
-        '/inventory': (_) => const InventoryPage(),
+        '/inventory': (_) => const InventoryGroupedPage(),
         '/inventory/report': (_) => const InventoryReportPage(),
+        '/inventory/variant': (context) => VariantStockPage(
+          productId: ModalRoute.of(context)!.settings.arguments as String? ?? '',
+        ),
         '/product/new': (_) => const AddProductPage(),
         '/sales': (_) => const SalesPage(),
         '/laybys': (_) => const LaybyPage(),

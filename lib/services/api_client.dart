@@ -142,6 +142,42 @@ class ApiClient {
     await _send('DELETE', '/products/$id');
   }
 
+  /// Main categories with product/unit counts for the grouped inventory view.
+  static Future<List<Map<String, dynamic>>> categories() async =>
+      ((await _send('GET', '/categories')) as List)
+          .cast<Map<String, dynamic>>();
+
+  static Future<Map<String, dynamic>> createCategory(String name) async =>
+      (await _send('POST', '/categories', body: {'name': name}))
+          as Map<String, dynamic>;
+
+  /// Adds a size/colour variant to an existing product.
+  static Future<Map<String, dynamic>> addProductVariant(
+    String productId,
+    Map<String, Object?> data,
+  ) async =>
+      (await _send('POST', '/products/$productId/variants', body: data))
+          as Map<String, dynamic>;
+
+  /// Sets or adjusts a variant's stock (with an audit reason).
+  static Future<Map<String, dynamic>> adjustVariantStock(
+    String productId,
+    String variantId,
+    Map<String, Object?> data,
+  ) async =>
+      (await _send(
+        'PATCH',
+        '/products/$productId/variants/$variantId',
+        body: data,
+      )) as Map<String, dynamic>;
+
+  /// Variant-aware stock movement history for one product.
+  static Future<List<Map<String, dynamic>>> stockMovements(
+    String productId,
+  ) async =>
+      ((await _send('GET', '/products/$productId/stock-movements')) as List)
+          .cast<Map<String, dynamic>>();
+
   /// 30-day sales performance + recent stock movements for one product,
   /// shown on the inventory report page.
   static Future<Map<String, dynamic>> productSalesHistory(String id) async =>

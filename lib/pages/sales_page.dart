@@ -34,6 +34,38 @@ class _SalesPageState extends State<SalesPage> {
   String? _pendingProductId;
   String _receiptCustomerName = '';
 
+  // ZRA VAT (configurable, inclusive pricing).
+  bool _vatEnabled = true;
+  final double _vatRate = 16;
+
+  // Cash tender & change.
+  double _cashReceived = 0;
+
+  // Mobile money reference.
+  String _momoRef = '';
+
+  // Split payment (Cash + MoMo).
+  double _splitCash = 0;
+  double _splitMomo = 0;
+
+  double get _vatPortion =>
+      _vatEnabled ? _total * _vatRate / (100 + _vatRate) : 0;
+  double get _cashChange => _cashReceived - _total;
+
+  /// Product whose name or SKU matches the current search, for the matched
+  /// subcategory banner.
+  _SaleProduct? get _matchedProduct {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) return null;
+    for (final product in _products) {
+      if (product.name.toLowerCase().contains(query) ||
+          product.sku.toLowerCase().contains(query)) {
+        return product;
+      }
+    }
+    return null;
+  }
+
   int get _itemCount =>
       _cart.values.fold(0, (total, item) => total + item.quantity);
   double get _subtotal => _cart.entries.fold<double>(0, (total, item) {
@@ -104,8 +136,27 @@ class _SalesPageState extends State<SalesPage> {
     }
   }
 
-  _SaleProduct _productForId(String id) =>
-      _products.firstWhere((product) => product.id == id);
+  _SaleProduct _productForId(String id) {
+    for (final product in _products) {
+      if (product.id == id) return product;
+      for (final variant in product.variants) {
+        if (variant.id == id) return product;
+      }
+    }
+    return _products.firstWhere((product) => product.id == id);
+  }
+
+  /// Stock available for a cart key (a variant id for variant products, or the
+  /// product id for legacy single-variant products).
+  int _stockForKey(String key) {
+    for (final product in _products) {
+      if (product.id == key) return product.stock;
+      for (final variant in product.variants) {
+        if (variant.id == key) return variant.stock;
+      }
+    }
+    return 0;
+  }
 
   @override
   void dispose() {
@@ -141,8 +192,9 @@ class _SalesPageState extends State<SalesPage> {
     body: Column(
       children: [
         _SalesAppBar(
-          onSearch: () => _searchFocusNode.requestFocus(),
           onCart: _scrollToCart,
+          onShift: _showShiftSummary,
+          onHistory: _showHistory,
         ),
         Expanded(
           child: ListView(
@@ -227,6 +279,7 @@ class _SalesPageState extends State<SalesPage> {
                 ],
               ),
               const SizedBox(height: 15),
+              if (!_loading && _errorMessage == null) _MatchedBanner(product: _matchedProduct),
               if (_loading)
                 const Center(child: CircularProgressIndicator())
               else if (_errorMessage != null)
@@ -288,6 +341,7 @@ class _SalesPageState extends State<SalesPage> {
                 key: _cartSectionKey,
                 child: Column(
                   children: [
+                    const _AtomicStockNote(),
                     if (_cart.isEmpty) const _EmptyCart(),
                     ..._cart.entries.map((item) {
                       final product = _productForId(item.key);
@@ -296,12 +350,14 @@ class _SalesPageState extends State<SalesPage> {
                         child: _CartItem(
                           name: product.name,
                           price: product.price.round(),
-                          stock: product.stock,
+                          stock: _stockForKey(item.key),
                           quantity: item.value.quantity,
                           size: item.value.size,
                           color: item.value.color,
                           imageUrl: product.imageUrl,
                           icon: product.icon,
+                          optionsKey:
+                              item.value.variantId != null ? item.key : product.name,
                           onDecrease: () => _changeQuantity(item.key, -1),
                           onIncrease: () => _changeQuantity(item.key, 1),
                           onOptions: () => _editOptions(item.key, item.value),
@@ -328,6 +384,22 @@ class _SalesPageState extends State<SalesPage> {
                 paymentMethod: _paymentMethod,
                 saleType: _saleType,
                 customerName: _receiptCustomerName,
+                vatEnabled: _vatEnabled,
+                vatRate: _vatRate,
+                vatPortion: _vatPortion,
+                onVatChanged: (value) => setState(() => _vatEnabled = value),
+                cashReceived: _cashReceived,
+                onCashReceived: (value) =>
+                    setState(() => _cashReceived = value),
+                cashChange: _cashChange,
+                momoRef: _momoRef,
+                onMomoRef: (value) => setState(() => _momoRef = value),
+                splitCash: _splitCash,
+                splitMomo: _splitMomo,
+                onSplitChanged: (cash, momo) => setState(() {
+                  _splitCash = cash;
+                  _splitMomo = momo;
+                }),
                 discountController: _discountController,
                 onDiscountChanged: (type, value) {
                   setState(() {
@@ -373,7 +445,7 @@ class _SalesPageState extends State<SalesPage> {
       final next = line.quantity + delta;
       if (next <= 0) {
         _cart.remove(name);
-      } else if (next <= _productForId(name).stock) {
+      } else if (next <= _stockForKey(name)) {
         _cart[name] = line.copyWith(quantity: next);
       } else {
         showShopMessage(
@@ -384,8 +456,34 @@ class _SalesPageState extends State<SalesPage> {
     });
   }
 
-  void _addToCart(String productId) {
+  Future<void> _addToCart(String productId) async {
     final product = _productForId(productId);
+    if (product.variants.isNotEmpty) {
+      final variant = await _pickVariant(product);
+      if (variant == null || !mounted) return;
+      if (variant.stock == 0) {
+        showShopMessage(
+            context, '${product.name} (${variant.size} · ${variant.color}) is out of stock.');
+        return;
+      }
+      final key = variant.id;
+      final line = _cart[key] ?? const _CartLine(quantity: 0);
+      if (line.quantity >= variant.stock) {
+        showShopMessage(context, 'There is not enough stock for this quantity.');
+        return;
+      }
+      setState(() {
+        _cart[key] = _CartLine(
+          quantity: line.quantity + 1,
+          size: variant.size,
+          color: variant.color,
+          variantId: variant.id,
+        );
+      });
+      showShopMessage(
+          context, '${product.name} (${variant.size} · ${variant.color}) added to cart.');
+      return;
+    }
     if (product.stock == 0) {
       showShopMessage(context, '${product.name} is out of stock.');
       return;
@@ -401,7 +499,33 @@ class _SalesPageState extends State<SalesPage> {
     showShopMessage(context, '${product.name} added to cart.');
   }
 
+  Future<_SaleVariant?> _pickVariant(_SaleProduct product) {
+    return showDialog<_SaleVariant>(
+      context: context,
+      builder: (context) => _VariantPickerDialog(
+        productName: product.name,
+        variants: product.variants,
+      ),
+    );
+  }
+
   Future<void> _editOptions(String productId, _CartLine line) async {
+    final product = _productForId(productId);
+    if (product.variants.isNotEmpty) {
+      final variant = await _pickVariant(product);
+      if (variant == null || !mounted) return;
+      setState(() {
+        final quantity = line.quantity;
+        _cart.remove(productId);
+        _cart[variant.id] = _CartLine(
+          quantity: quantity,
+          size: variant.size,
+          color: variant.color,
+          variantId: variant.id,
+        );
+      });
+      return;
+    }
     final options = await showDialog<_ProductOptions>(
       context: context,
       builder: (context) => _ProductOptionsDialog(
@@ -416,6 +540,160 @@ class _SalesPageState extends State<SalesPage> {
         color: options.color,
       );
     });
+  }
+
+  void _showShiftSummary() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => ShopPopup(
+        title: 'Cashier Shift Summary',
+        icon: Icons.query_builder_rounded,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Cashier Chileshe • Lusaka Branch',
+                style: TextStyle(color: ShopColors.muted, fontSize: 12)),
+            const SizedBox(height: 10),
+            _shiftRow('Status', 'Shift Active (08:30)', ShopColors.green),
+            _shiftRow('Opening Cash Float', 'K350.00', ShopColors.text),
+            _shiftRow('Total Cash Sales', 'K${_cashSales.toStringAsFixed(2)}',
+                ShopColors.primary),
+            _shiftRow('MoMo Sales (Airtel/MTN)',
+                'K${_momoSales.toStringAsFixed(2)}', ShopColors.orange),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: ShopColors.greenPale,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('Expected Cash in Till',
+                        style: TextStyle(
+                            color: ShopColors.green,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                  Text('K${(350 + _cashSales).toStringAsFixed(2)}',
+                      style: const TextStyle(
+                          color: ShopColors.green,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        footer: ShopPopupActions(
+          confirmLabel: 'Close',
+          onCancel: () => Navigator.pop(dialogContext),
+          onConfirm: () => Navigator.pop(dialogContext),
+        ),
+      ),
+    );
+  }
+
+  double get _cashSales => 0;
+  double get _momoSales => 0;
+
+  Widget _shiftRow(String label, String value, Color color) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(label,
+              style: const TextStyle(color: ShopColors.muted, fontSize: 12)),
+        ),
+        Text(value,
+            style: TextStyle(
+                color: color, fontSize: 13, fontWeight: FontWeight.w800)),
+      ],
+    ),
+  );
+
+  void _showHistory() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.history_rounded, color: ShopColors.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Recent Sales & Returns',
+                      style: TextStyle(
+                          color: ShopColors.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800)),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  icon: const Icon(Icons.close_rounded, color: ShopColors.muted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF4E0),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.verified_user_rounded,
+                      color: ShopColors.orange, size: 18),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Physical stock inspection & original thermal barcode required for refunds.',
+                      style: TextStyle(color: Color(0xFF8A5A00), fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Completed sales appear in Reports. Reprint a receipt or process a return there; returns re-stock the exact variant after inspection.',
+              style: TextStyle(color: ShopColors.muted, fontSize: 12, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheetContext);
+                  Navigator.pushNamed(context, '/reports');
+                },
+                icon: const Icon(Icons.bar_chart_rounded, size: 18),
+                label: const Text('Open Reports'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: ShopColors.primary,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _completeSale() async {
@@ -450,14 +728,16 @@ class _SalesPageState extends State<SalesPage> {
         'customer_name': customerName,
         if (_paymentMethod == 'Layby') 'customer_phone': customerPhone,
         'items': _cart.entries
-            .map(
-              (item) => {
-                'product_id': item.key,
+            .map((item) {
+              final product = _productForId(item.key);
+              return {
+                'product_id': product.id,
                 'quantity': item.value.quantity,
                 'size': item.value.size,
                 'color': item.value.color,
-              },
-            )
+                if (item.value.variantId != null) 'variant_id': item.value.variantId,
+              };
+            })
             .toList(),
       });
       if (!mounted) return;
@@ -521,6 +801,7 @@ class _SaleProduct {
     required this.stock,
     required this.imageUrl,
     required this.icon,
+    required this.variants,
   });
 
   factory _SaleProduct.fromJson(Map<String, dynamic> json) {
@@ -542,6 +823,10 @@ class _SaleProduct {
           : category.contains('hoodie') || category.contains('jacket')
           ? Icons.hiking_rounded
           : Icons.checkroom_rounded,
+      variants: ((json['variants'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>()
+          .map(_SaleVariant.fromJson)
+          .toList(),
     );
   }
 
@@ -554,20 +839,50 @@ class _SaleProduct {
   final int stock;
   final String imageUrl;
   final IconData icon;
+  final List<_SaleVariant> variants;
+}
+
+class _SaleVariant {
+  const _SaleVariant({
+    required this.id,
+    required this.size,
+    required this.color,
+    required this.stock,
+  });
+
+  factory _SaleVariant.fromJson(Map<String, dynamic> json) => _SaleVariant(
+    id: json['id'] as String,
+    size: (json['size'] as String? ?? '').toString(),
+    color: (json['color'] as String? ?? '').toString(),
+    stock: (json['stock'] as num?)?.toInt() ?? 0,
+  );
+
+  final String id;
+  final String size;
+  final String color;
+  final int stock;
 }
 
 class _CartLine {
-  const _CartLine({this.quantity = 1, this.size = 'M', this.color = 'Black'});
+  const _CartLine({
+    this.quantity = 1,
+    this.size = 'M',
+    this.color = 'Black',
+    this.variantId,
+  });
 
   final int quantity;
   final String size;
   final String color;
+  final String? variantId;
 
-  _CartLine copyWith({int? quantity, String? size, String? color}) => _CartLine(
-    quantity: quantity ?? this.quantity,
-    size: size ?? this.size,
-    color: color ?? this.color,
-  );
+  _CartLine copyWith({int? quantity, String? size, String? color, String? variantId}) =>
+      _CartLine(
+        quantity: quantity ?? this.quantity,
+        size: size ?? this.size,
+        color: color ?? this.color,
+        variantId: variantId ?? this.variantId,
+      );
 }
 
 class _ProductOptions {
@@ -578,10 +893,15 @@ class _ProductOptions {
 }
 
 class _SalesAppBar extends StatelessWidget {
-  const _SalesAppBar({required this.onSearch, required this.onCart});
+  const _SalesAppBar({
+    required this.onCart,
+    required this.onShift,
+    required this.onHistory,
+  });
 
-  final VoidCallback onSearch;
   final VoidCallback onCart;
+  final VoidCallback onShift;
+  final VoidCallback onHistory;
 
   static const _blue = Color(0xFF194AA2);
 
@@ -610,7 +930,8 @@ class _SalesAppBar extends StatelessWidget {
             ),
           ),
         ),
-        _AppBarAction(icon: Icons.search_rounded, onPressed: onSearch),
+        _ShiftChip(onTap: onShift),
+        _AppBarAction(icon: Icons.history_rounded, onPressed: onHistory),
         _AppBarAction(icon: Icons.shopping_cart_outlined, onPressed: onCart),
         const SizedBox(width: 3),
         CircleAvatar(
@@ -654,6 +975,49 @@ class _SalesAppBar extends StatelessWidget {
   );
 }
 
+class _ShiftChip extends StatelessWidget {
+  const _ShiftChip({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(right: 4),
+    child: Material(
+      color: const Color(0x2E10B981),
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0x4D34D399)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                    color: Color(0xFF34D399), shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              const Text('Shift Active',
+                  style: TextStyle(
+                      color: Color(0xFFA7F3D0),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class _AppBarAction extends StatelessWidget {
   const _AppBarAction({required this.icon, required this.onPressed});
 
@@ -678,6 +1042,7 @@ class _CartItem extends StatelessWidget {
     required this.color,
     required this.imageUrl,
     required this.icon,
+    required this.optionsKey,
     required this.onDecrease,
     required this.onIncrease,
     required this.onOptions,
@@ -691,6 +1056,7 @@ class _CartItem extends StatelessWidget {
   final String color;
   final String imageUrl;
   final IconData icon;
+  final String optionsKey;
   final VoidCallback onDecrease;
   final VoidCallback onIncrease;
   final VoidCallback onOptions;
@@ -760,8 +1126,8 @@ class _CartItem extends StatelessWidget {
               Row(
                 children: [
                   Flexible(
-                    child: OutlinedButton.icon(
-                      key: Key('options-$name'),
+                    child:                     OutlinedButton.icon(
+                      key: Key('options-$optionsKey'),
                       onPressed: onOptions,
                       icon: const Icon(Icons.tune_rounded, size: 14),
                       label: Text(
@@ -798,7 +1164,8 @@ class _CartItem extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                'In stock: $stock',
+                'Current stock: $stock | In cart: $quantity | Remaining after sale: '
+                '${(stock - quantity) < 0 ? 0 : stock - quantity}',
                 style: const TextStyle(
                   color: ShopColors.green,
                   fontSize: 10,
@@ -880,6 +1247,99 @@ class _ProductOptionsDialogState extends State<_ProductOptionsDialog> {
       onCancel: () => Navigator.pop(context),
       onConfirm: () =>
           Navigator.pop(context, _ProductOptions(size: _size, color: _color)),
+    ),
+  );
+}
+
+class _VariantPickerDialog extends StatelessWidget {
+  const _VariantPickerDialog({
+    required this.productName,
+    required this.variants,
+  });
+
+  final String productName;
+  final List<_SaleVariant> variants;
+
+  @override
+  Widget build(BuildContext context) => ShopPopup(
+    title: productName,
+    icon: Icons.tune_rounded,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Choose a variant',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        Column(
+          children: [
+            for (final variant in variants)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Material(
+                  color: variant.stock == 0
+                      ? ShopColors.pale
+                      : ShopColors.paleBlue.withValues(alpha: .5),
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    onTap: variant.stock == 0
+                        ? null
+                        : () => Navigator.pop(context, variant),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 11),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: variant.stock == 0
+                                  ? ShopColors.outline
+                                  : ShopColors.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(variant.size,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800)),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                                '${variant.size} · ${variant.color}',
+                                style: const TextStyle(
+                                    color: ShopColors.text,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                          Text(
+                              variant.stock == 0
+                                  ? 'Out of stock'
+                                  : '${variant.stock} in stock',
+                              style: TextStyle(
+                                  color: variant.stock == 0
+                                      ? ShopColors.red
+                                      : ShopColors.green,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    ),
+    footer: ShopPopupActions(
+      confirmLabel: 'Close',
+      onCancel: () => Navigator.pop(context),
+      onConfirm: () => Navigator.pop(context),
     ),
   );
 }
@@ -1072,6 +1532,18 @@ class _OrderSummary extends StatelessWidget {
     required this.onComplete,
     this.laybyBalance = 0,
     this.onSetLaybyDeposit,
+    required this.vatEnabled,
+    required this.vatRate,
+    required this.vatPortion,
+    required this.onVatChanged,
+    required this.cashReceived,
+    required this.onCashReceived,
+    required this.cashChange,
+    required this.momoRef,
+    required this.onMomoRef,
+    required this.splitCash,
+    required this.splitMomo,
+    required this.onSplitChanged,
   });
 
   final int itemCount;
@@ -1096,6 +1568,19 @@ class _OrderSummary extends StatelessWidget {
   final VoidCallback? onComplete;
   final double laybyBalance;
   final ValueChanged<double>? onSetLaybyDeposit;
+
+  final bool vatEnabled;
+  final double vatRate;
+  final double vatPortion;
+  final ValueChanged<bool> onVatChanged;
+  final double cashReceived;
+  final ValueChanged<double> onCashReceived;
+  final double cashChange;
+  final String momoRef;
+  final ValueChanged<String> onMomoRef;
+  final double splitCash;
+  final double splitMomo;
+  final void Function(double cash, double momo) onSplitChanged;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -1591,6 +2076,15 @@ class _OrderSummary extends StatelessWidget {
                 onTap: () => onPaymentChanged('Card POS'),
               ),
             ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: _PaymentOption(
+                label: 'Split',
+                icon: Icons.call_split_rounded,
+                selected: paymentMethod == 'Split',
+                onTap: () => onPaymentChanged('Split'),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 5),
@@ -1643,16 +2137,43 @@ class _OrderSummary extends StatelessWidget {
             ],
           ),
         ],
+        const SizedBox(height: 12),
+        _vatCard(),
+        if (paymentMethod == 'Cash') ...[
+          const SizedBox(height: 10),
+          _cashCard(),
+        ],
+        if (paymentMethod == 'Airtel / MTN') ...[
+          const SizedBox(height: 10),
+          _momoCard(),
+        ],
+        if (paymentMethod == 'Split') ...[
+          const SizedBox(height: 10),
+          _splitCard(),
+        ],
         const SizedBox(height: 14),
         SizedBox(
           width: double.infinity,
-          height: 53,
+          height: 58,
           child: FilledButton.icon(
             onPressed: onComplete,
             icon: const Icon(Icons.receipt_long_rounded, size: 20),
-            label: Text(
-              'Complete Sale (K$total)',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            label: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Complete Sale (K${total.toStringAsFixed(2)})',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  'Deducts $itemCount items atomically • Prints ZRA thermal receipt',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: .9),
+                  ),
+                ),
+              ],
             ),
             style: FilledButton.styleFrom(
               backgroundColor: ShopColors.orange,
@@ -1685,6 +2206,316 @@ class _OrderSummary extends StatelessWidget {
       ],
     ),
   );
+
+  Widget _vatCard() => Container(
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: ShopColors.pale.withValues(alpha: .7),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: ShopColors.outline.withValues(alpha: .4)),
+    ),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.account_balance_rounded,
+                color: ShopColors.primary, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Apply ZRA VAT',
+                      style: TextStyle(
+                          color: ShopColors.text,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700)),
+                  Text('${vatRate.toStringAsFixed(0)}% Standard Rate (Configurable)',
+                      style: const TextStyle(
+                          color: ShopColors.outline, fontSize: 10)),
+                ],
+              ),
+            ),
+            Switch(
+              value: vatEnabled,
+              onChanged: onVatChanged,
+              activeThumbColor: ShopColors.primary,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: ShopColors.paleBlue,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: const Text('TPIN: 1002948291',
+                  style: TextStyle(
+                      color: ShopColors.primary,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700)),
+            ),
+            const Spacer(),
+            Flexible(
+              child: Text(
+                vatEnabled
+                    ? 'VAT Incl. (${vatRate.toStringAsFixed(0)}%): K${vatPortion.toStringAsFixed(2)}'
+                    : 'VAT Disabled',
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                    color: ShopColors.primary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _cashCard() {
+    final due = total;
+    final quick = <double>[due, 430, 450, 500, 1000];
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: ShopColors.pale,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: ShopColors.outline.withValues(alpha: .3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.point_of_sale_rounded,
+                  color: ShopColors.primary, size: 16),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text('Amount Received (Cash)',
+                    style: TextStyle(
+                        color: ShopColors.text,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700)),
+              ),
+              Text('Due: K${due.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                      color: ShopColors.outline, fontSize: 11)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('cashReceivedField'),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (value) => onCashReceived(double.tryParse(value) ?? 0),
+            style: const TextStyle(
+                color: ShopColors.text,
+                fontSize: 16,
+                fontWeight: FontWeight.w800),
+            decoration: InputDecoration(
+              prefixText: 'K  ',
+              prefixStyle: const TextStyle(
+                  color: ShopColors.primary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800),
+              filled: true,
+              fillColor: Colors.white,
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(9),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(9),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final tender in quick)
+                ActionChip(
+                  label: Text(tender == due
+                      ? 'Exact (K${tender.toStringAsFixed(0)})'
+                      : 'K${tender.toStringAsFixed(0)}'),
+                  onPressed: () => onCashReceived(tender),
+                  backgroundColor: Colors.white,
+                  side: BorderSide(
+                      color: ShopColors.outline.withValues(alpha: .4)),
+                  labelStyle: const TextStyle(
+                      color: ShopColors.primary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: cashChange >= 0
+                  ? const Color(0xFF059669)
+                  : const Color(0xFFD97706),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.currency_exchange_rounded,
+                    color: Colors.white, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(cashChange >= 0 ? 'Change to Return' : 'Shortfall',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700)),
+                ),
+                Text('K${cashChange.abs().toStringAsFixed(2)}',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _momoCard() => Container(
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: ShopColors.pale,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: ShopColors.outline.withValues(alpha: .3)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Mobile Money Reference',
+            style: TextStyle(
+                color: ShopColors.text,
+                fontSize: 12,
+                fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        TextField(
+          key: const Key('momoRefField'),
+          onChanged: onMomoRef,
+          decoration: InputDecoration(
+            hintText: 'e.g. TXN-89472019',
+            prefixIcon: const Icon(Icons.smartphone_rounded,
+                color: ShopColors.primary),
+            filled: true,
+            fillColor: Colors.white,
+            isDense: true,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(9),
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(9),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Row(
+          children: [
+            Icon(Icons.verified_rounded, color: ShopColors.green, size: 15),
+            SizedBox(width: 6),
+            Expanded(
+              child: Text('Verify the telco webhook before marking paid.',
+                  style: TextStyle(color: ShopColors.muted, fontSize: 10)),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _splitCard() => Container(
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: ShopColors.pale,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: ShopColors.outline.withValues(alpha: .3)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.call_split_rounded,
+                color: ShopColors.primary, size: 16),
+            const SizedBox(width: 6),
+            const Expanded(
+              child: Text('Split Payment Breakdown',
+                  style: TextStyle(
+                      color: ShopColors.text,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700)),
+            ),
+            Text('Total: K${total.toStringAsFixed(2)}',
+                style: const TextStyle(
+                    color: ShopColors.primary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _splitField('Cash (K)', splitCash,
+                  (value) => onSplitChanged(value, splitMomo)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _splitField('MoMo (K)', splitMomo,
+                  (value) => onSplitChanged(splitCash, value)),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _splitField(String label, double value, ValueChanged<double> onChanged) =>
+      TextField(
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (value) => onChanged(double.tryParse(value) ?? 0),
+        decoration: InputDecoration(
+          labelText: label,
+          filled: true,
+          fillColor: Colors.white,
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide.none,
+          ),
+        ),
+        style: const TextStyle(
+            color: ShopColors.text, fontSize: 14, fontWeight: FontWeight.w700),
+      );
 }
 
 /// Confirmation dialog for a layby sale.
@@ -1963,6 +2794,93 @@ class _PaymentOption extends StatelessWidget {
           ],
         ),
       ),
+    ),
+  );
+}
+
+class _MatchedBanner extends StatelessWidget {
+  const _MatchedBanner({required this.product});
+
+  final _SaleProduct? product;
+
+  @override
+  Widget build(BuildContext context) {
+    final matched = product;
+    if (matched == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: ShopColors.paleBlue.withValues(alpha: .5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: ShopColors.primary.withValues(alpha: .25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.qr_code_scanner_rounded,
+                  color: ShopColors.primary, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    style: const TextStyle(
+                        color: ShopColors.primary, fontSize: 12),
+                    children: [
+                      const TextSpan(text: 'Matched Subcategory: '),
+                      TextSpan(
+                        text: matched.name,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: ShopColors.text),
+                      ),
+                      TextSpan(
+                          text:
+                              ' (SKU: ${matched.sku}) • ${matched.variants.length} variants'),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Shared SKU identifies the base product; select Size & Colour before adding. Manual SKU entry supported.',
+            style: TextStyle(
+                color: ShopColors.muted, fontSize: 10, height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AtomicStockNote extends StatelessWidget {
+  const _AtomicStockNote();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF4E0),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: const Color(0x33D97706)),
+    ),
+    child: const Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('⚠️', style: TextStyle(fontSize: 14)),
+        SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            'Atomic stock hold: Stock is ONLY deducted after sale completion to prevent cart discrepancies or failed payments.',
+            style: TextStyle(color: Color(0xFF8A5A00), fontSize: 11, height: 1.35),
+          ),
+        ),
+      ],
     ),
   );
 }
