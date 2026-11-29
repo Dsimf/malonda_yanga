@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../pages/inventory_page.dart' show showImageSourceSheet;
 import '../services/api_client.dart';
 import '../widgets/barcode_scanner.dart';
+import '../widgets/shop_dialogs.dart';
 import '../widgets/shop_ui.dart';
 
 /// Add Product redesigned around the variant hierarchy:
@@ -26,7 +28,10 @@ class _ColourOption {
   final int argb;
 }
 
-const _defaultCategories = ['T-Shirts', 'Jackets & Hoodies', 'Jeans & Trousers', 'Shoes'];
+const _kSavedColors = 'savedCustomColors';
+
+/// Sentinel option in the colour dropdown that opens the custom-colour picker.
+const _kAddCustomColour = '__add_custom_colour__';
 
 /// Full size range offered by the shop (numeric + letter sizes).
 const _allSizes = [
@@ -85,13 +90,15 @@ class _AddProductPageState extends State<AddProductPage> {
   final _costController = TextEditingController();
   final _priceController = TextEditingController();
   final _skuController = TextEditingController();
+  final _categoryController = TextEditingController();
 
-  String _category = 'T-Shirts';
-  List<String> _categories = [..._defaultCategories];
+  String _category = '';
+  List<String> _categories = [];
   final List<String> _sizes = [..._allSizes];
   final List<_ColourOption> _colours = [
     for (final name in _colourNames) _ColourOption(name, _argbForColour(name)),
   ];
+  List<Map<String, String>> _savedColors = [];
   final Set<String> _selectedSizes = {};
   final Set<String> _selectedColours = {};
 
@@ -104,6 +111,7 @@ class _AddProductPageState extends State<AddProductPage> {
   void initState() {
     super.initState();
     _loadCategories();
+    _loadSavedColors();
   }
 
   @override
@@ -112,6 +120,7 @@ class _AddProductPageState extends State<AddProductPage> {
     _costController.dispose();
     _priceController.dispose();
     _skuController.dispose();
+    _categoryController.dispose();
     super.dispose();
   }
 
@@ -129,8 +138,66 @@ class _AddProductPageState extends State<AddProductPage> {
         }
       });
     } on ApiException {
-      // Categories are optional; defaults remain usable offline.
+      // Categories are optional; the field still works offline.
     }
+  }
+
+  Future<void> _loadSavedColors() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_kSavedColors) ?? const [];
+    final parsed = <Map<String, String>>[];
+    for (final entry in raw) {
+      try {
+        final map = jsonDecode(entry) as Map<String, dynamic>;
+        final label = (map['label'] as String? ?? '').trim();
+        final hex = map['hex'] as String? ?? '0x17191D';
+        if (label.isNotEmpty) parsed.add({'label': label, 'hex': hex});
+      } catch (_) {
+        // Ignore malformed saved colours.
+      }
+    }
+    if (!mounted || parsed.isEmpty) return;
+    setState(() {
+      _savedColors = parsed;
+      for (final colour in parsed) {
+        final label = colour['label']!;
+        if (!_colours.any((c) => c.label == label)) {
+          _colours.add(
+            _ColourOption(label, parseHexColor(colour['hex'] ?? '0x17191D').toARGB32()),
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> _rememberColor({required String label, required int hex}) async {
+    if (_savedColors.any((c) => c['label'] == label)) return;
+    _savedColors = [
+      ..._savedColors,
+      {'label': label, 'hex': '0x${hex.toRadixString(16)}'},
+    ];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      _kSavedColors,
+      _savedColors.map((c) => jsonEncode(c)).toList(),
+    );
+  }
+
+  Future<void> _setCustomColor() async {
+    final picked = await showDialog<_PickedColor>(
+      context: context,
+      builder: (_) => const _ColorPickerDialog(),
+    );
+    if (picked == null || !mounted) return;
+    if (picked.remember) {
+      await _rememberColor(label: picked.label, hex: picked.color.toARGB32());
+    }
+    setState(() {
+      if (!_colours.any((c) => c.label == picked.label)) {
+        _colours.add(_ColourOption(picked.label, picked.color.toARGB32()));
+      }
+      _selectedColours.add(picked.label);
+    });
   }
 
   String _cellKey(String size, String colour) => '$size|$colour';
@@ -150,60 +217,34 @@ class _AddProductPageState extends State<AddProductPage> {
   List<String> get _selectedColourLabels =>
       _colours.where((c) => _selectedColours.contains(c.label)).map((c) => c.label).toList();
 
-  void _toggleSize(String size) {
-    setState(() {
-      if (_selectedSizes.contains(size)) {
-        _selectedSizes.remove(size);
-      } else {
-        _selectedSizes.add(size);
-      }
-    });
+  void _addSize(String size) {
+    if (_selectedSizes.contains(size)) return;
+    setState(() => _selectedSizes.add(size));
   }
 
-  void _toggleColour(String label) {
-    setState(() {
-      if (_selectedColours.contains(label)) {
-        _selectedColours.remove(label);
-      } else {
-        _selectedColours.add(label);
-      }
-    });
+  void _removeSize(String size) {
+    setState(() => _selectedSizes.remove(size));
+  }
+
+  void _addColour(String label) {
+    if (_selectedColours.contains(label)) return;
+    setState(() => _selectedColours.add(label));
+  }
+
+  void _removeColour(String label) {
+    setState(() => _selectedColours.remove(label));
   }
 
   void _setCell(String size, String colour, int value) {
     setState(() => _stock[_cellKey(size, colour)] = value < 0 ? 0 : value);
   }
 
-  Future<void> _addCategory() async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('New category',
-            style: TextStyle(fontWeight: FontWeight.w800, color: ShopColors.text)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: shopInputDecoration('e.g. Jackets & Hoodies'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            style: FilledButton.styleFrom(backgroundColor: ShopColors.primary),
-            child: const Text('Add'),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name.isEmpty || !mounted) return;
+  Future<void> _addCategoryFromText() async {
+    final name = _categoryController.text.trim();
+    if (name.isEmpty) {
+      showShopMessage(context, 'Type a category name first.');
+      return;
+    }
     if (!_categories.contains(name)) {
       setState(() => _categories = [..._categories, name]);
     }
@@ -395,10 +436,15 @@ class _AddProductPageState extends State<AddProductPage> {
                 ),
                 const SizedBox(height: 12),
                 _Step1Category(
+                  controller: _categoryController,
                   categories: _categories,
                   selected: _category,
-                  onSelect: (value) => setState(() => _category = value),
-                  onCreate: _addCategory,
+                  onTyped: (value) => setState(() => _category = value.trim()),
+                  onPick: (value) => setState(() {
+                    _category = value;
+                    _categoryController.text = value;
+                  }),
+                  onAdd: _addCategoryFromText,
                 ),
                 const SizedBox(height: 12),
                 _Step2Name(controller: _nameController, parent: _category),
@@ -408,8 +454,11 @@ class _AddProductPageState extends State<AddProductPage> {
                   colours: _colours,
                   selectedSizes: _selectedSizes,
                   selectedColours: _selectedColours,
-                  onToggleSize: _toggleSize,
-                  onToggleColour: _toggleColour,
+                  onAddSize: _addSize,
+                  onRemoveSize: _removeSize,
+                  onAddColour: _addColour,
+                  onRemoveColour: _removeColour,
+                  onAddCustomColour: _setCustomColor,
                 ),
                 const SizedBox(height: 12),
                 _Step4Pricing(
@@ -699,15 +748,19 @@ class _StepHeader extends StatelessWidget {
 
 class _Step1Category extends StatelessWidget {
   const _Step1Category({
+    required this.controller,
     required this.categories,
     required this.selected,
-    required this.onSelect,
-    required this.onCreate,
+    required this.onTyped,
+    required this.onPick,
+    required this.onAdd,
   });
+  final TextEditingController controller;
   final List<String> categories;
   final String selected;
-  final ValueChanged<String> onSelect;
-  final VoidCallback onCreate;
+  final ValueChanged<String> onTyped;
+  final ValueChanged<String> onPick;
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) => _Card(
@@ -716,27 +769,51 @@ class _Step1Category extends StatelessWidget {
       children: [
         const _StepHeader(number: 1, title: 'Main Category', trailing: 'Step 1 of 4'),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final category in categories)
-              _ChoiceChip(
-                label: category,
-                selected: category == selected,
-                onTap: () => onSelect(category),
+            Expanded(
+              child: TextField(
+                key: const Key('addProductCategoryField'),
+                controller: controller,
+                textCapitalization: TextCapitalization.words,
+                onChanged: onTyped,
+                decoration: shopInputDecoration('Type a category name e.g. Sneakers'),
               ),
-            ActionChip(
-              avatar: const Icon(Icons.add_circle, size: 18, color: ShopColors.primary),
-              label: const Text('Create New Category'),
-              onPressed: onCreate,
-              side: BorderSide.none,
-              backgroundColor: ShopColors.pale,
-              labelStyle: const TextStyle(
-                  color: ShopColors.primary, fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              height: 48,
+              child: FilledButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Add'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: ShopColors.primary,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
             ),
           ],
         ),
+        if (categories.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text('Saved categories',
+              style: TextStyle(color: ShopColors.muted, fontSize: 11)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final category in categories)
+                _ChoiceChip(
+                  label: category,
+                  selected: category == selected,
+                  onTap: () => onPick(category),
+                ),
+            ],
+          ),
+        ],
       ],
     ),
   );
@@ -795,77 +872,126 @@ class _Step3Variants extends StatelessWidget {
     required this.colours,
     required this.selectedSizes,
     required this.selectedColours,
-    required this.onToggleSize,
-    required this.onToggleColour,
+    required this.onAddSize,
+    required this.onRemoveSize,
+    required this.onAddColour,
+    required this.onRemoveColour,
+    required this.onAddCustomColour,
   });
   final List<String> sizes;
   final List<_ColourOption> colours;
   final Set<String> selectedSizes;
   final Set<String> selectedColours;
-  final ValueChanged<String> onToggleSize;
-  final ValueChanged<String> onToggleColour;
+  final ValueChanged<String> onAddSize;
+  final ValueChanged<String> onRemoveSize;
+  final ValueChanged<String> onAddColour;
+  final ValueChanged<String> onRemoveColour;
+  final VoidCallback onAddCustomColour;
 
   @override
-  Widget build(BuildContext context) => _Card(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _StepHeader(number: 3, title: 'Product Variants'),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Available Sizes (Multi-select)',
-                  style: TextStyle(
-                      color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
-            ),
-            Text('${selectedSizes.length} Selected',
-                style: const TextStyle(color: ShopColors.primary, fontSize: 11)),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final size in sizes)
-              _SizePill(
-                key: Key('sizePill-$size'),
-                label: size,
-                selected: selectedSizes.contains(size),
-                onTap: () => onToggleSize(size),
+  Widget build(BuildContext context) {
+    final colourOptions = [
+      for (final colour in colours) colour.label,
+      _kAddCustomColour,
+    ];
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _StepHeader(number: 3, title: 'Product Variants'),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('Size',
+                    style: TextStyle(
+                        color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
               ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Available Colours (Multi-select)',
-                  style: TextStyle(
-                      color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+              Text('${selectedSizes.length} Selected',
+                  style: const TextStyle(color: ShopColors.primary, fontSize: 11)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ShopDropdown<String>(
+            key: const Key('productSizeDropdown'),
+            value: null,
+            label: 'Size',
+            icon: Icons.straighten_rounded,
+            options: sizes,
+            display: (size) => size,
+            itemIcon: (_) => Icons.aspect_ratio_rounded,
+            onChanged: (value) {
+              if (value != null) onAddSize(value);
+            },
+          ),
+          if (selectedSizes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final size in sizes)
+                  if (selectedSizes.contains(size))
+                    _SizePill(
+                      key: Key('sizePill-$size'),
+                      label: size,
+                      selected: true,
+                      onTap: () => onRemoveSize(size),
+                    ),
+              ],
             ),
-            Text('${selectedColours.length} Selected',
-                style: const TextStyle(color: ShopColors.primary, fontSize: 11)),
           ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final colour in colours)
-              _ColourPill(
-                key: Key('colourPill-${colour.label}'),
-                option: colour,
-                selected: selectedColours.contains(colour.label),
-                onTap: () => onToggleColour(colour.label),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('Colour',
+                    style: TextStyle(
+                        color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
               ),
+              Text('${selectedColours.length} Selected',
+                  style: const TextStyle(color: ShopColors.primary, fontSize: 11)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ShopDropdown<String>(
+            key: const Key('productColourDropdown'),
+            value: null,
+            label: 'Colour',
+            icon: Icons.palette_outlined,
+            options: colourOptions,
+            display: (value) =>
+                value == _kAddCustomColour ? '＋ Add custom colour…' : value,
+            onChanged: (value) {
+              if (value == null) return;
+              if (value == _kAddCustomColour) {
+                onAddCustomColour();
+              } else {
+                onAddColour(value);
+              }
+            },
+          ),
+          if (selectedColours.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final colour in colours)
+                  if (selectedColours.contains(colour.label))
+                    _ColourPill(
+                      key: Key('colourPill-${colour.label}'),
+                      option: colour,
+                      selected: true,
+                      onTap: () => onRemoveColour(colour.label),
+                    ),
+              ],
+            ),
           ],
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class _Step4Pricing extends StatelessWidget {
@@ -1483,4 +1609,173 @@ class _SaveButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Custom colour helpers (shared with the previous single-colour picker).
+// ---------------------------------------------------------------------------
+
+Color parseHexColor(String input) {
+  var value = input.replaceAll('#', '');
+  if (value.startsWith('0x') || value.startsWith('0X')) {
+    final parsed = int.tryParse(value);
+    if (parsed != null) return Color(parsed);
+    value = value.substring(2);
+  }
+  final hex = int.tryParse(value, radix: 16) ?? 0;
+  if (value.length <= 6) {
+    // Add full opacity when the value only encodes RGB.
+    return Color(0xFF000000 | hex);
+  }
+  return Color(hex);
+}
+
+String _formatHexColor(Color color) {
+  final rgb = color.toARGB32() & 0xFFFFFF;
+  return '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+}
+
+class _PickedColor {
+  const _PickedColor({required this.color, required this.label, required this.remember});
+
+  final Color color;
+  final String label;
+  final bool remember;
+}
+
+class _ColorPickerDialog extends StatefulWidget {
+  const _ColorPickerDialog();
+
+  @override
+  State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
+}
+
+class _ColorPickerDialogState extends State<_ColorPickerDialog> {
+  double _hue = 0;
+  double _lightness = .5;
+  final _nameController = TextEditingController();
+  bool _remember = true;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  HSLColor get _hsl => HSLColor.fromAHSL(1, _hue, .85 - _lightness * .3, _lightness);
+
+  Color get _color => _hsl.toColor();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorLabel = _nameController.text.trim().isNotEmpty
+        ? _nameController.text.trim()
+        : _formatHexColor(_color);
+    return ShopPopup(
+      title: 'Product color',
+      icon: Icons.palette_rounded,
+      maxWidth: 360,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            height: 52,
+            decoration: BoxDecoration(
+              color: _color,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE6E8EC)),
+              boxShadow: [
+                BoxShadow(
+                  color: _color.withValues(alpha: .35),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              colorLabel,
+              style: TextStyle(
+                color: _lightness < .45 ? Colors.white : ShopColors.text,
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const SizedBox(
+                width: 34,
+                child: Text('Hue', style: TextStyle(fontSize: 12)),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _hue,
+                  min: 0,
+                  max: 360,
+                  activeColor: ShopColors.primary,
+                  onChanged: (value) => setState(() => _hue = value),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const SizedBox(
+                width: 34,
+                child: Text('Light', style: TextStyle(fontSize: 12)),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _lightness,
+                  min: .15,
+                  max: .92,
+                  activeColor: ShopColors.primary,
+                  onChanged: (value) => setState(() => _lightness = value),
+                ),
+              ),
+              const SizedBox(
+                width: 34,
+                child: Text('Dark', style: TextStyle(fontSize: 12),
+                    textAlign: TextAlign.end),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _nameController,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            onChanged: (_) => setState(() {}),
+            decoration: shopFieldDecoration(
+              'Color name',
+              icon: Icons.label_outline,
+            ),
+          ),
+          const SizedBox(height: 4),
+          CheckboxListTile(
+            dense: true,
+            value: _remember,
+            onChanged: (value) => setState(() => _remember = value ?? true),
+            title: const Text(
+              'Remember this color',
+              style: TextStyle(fontSize: 12),
+            ),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+        ],
+      ),
+      footer: ShopPopupActions(
+        confirmLabel: 'Use color',
+        onCancel: () => Navigator.pop(context),
+        onConfirm: () => Navigator.pop(
+          context,
+          _PickedColor(color: _color, label: colorLabel, remember: _remember),
+        ),
+      ),
+    );
+  }
 }

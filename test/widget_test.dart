@@ -16,6 +16,7 @@ import 'package:malonda_yanga/pages/sale_success_page.dart';
 import 'package:malonda_yanga/pages/sales_page.dart';
 import 'package:malonda_yanga/pages/shop_registration_page.dart';
 import 'package:malonda_yanga/services/api_client.dart';
+import 'package:malonda_yanga/widgets/shop_dialogs.dart';
 import 'package:malonda_yanga/widgets/shop_ui.dart';
 
 void main() {
@@ -249,10 +250,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('add product size and colour pills toggle', (
+  testWidgets('add product size and colour dropdowns add selections', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(800, 1100);
+    tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -260,21 +261,23 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: AddProductPage()));
     await tester.pumpAndSettle();
 
-    final sizeL = find.byKey(const Key('sizePill-L'));
-    await tester.ensureVisible(sizeL);
-    await tester.tap(sizeL);
-    await tester.pumpAndSettle();
+    Future<void> selectFromDropdown(String key, String option) async {
+      final dropdown = tester.widget<ShopDropdown<String>>(find.byKey(Key(key)));
+      dropdown.onChanged(option);
+      await tester.pumpAndSettle();
+    }
 
+    // Nothing is pre-selected; picking L from the dropdown selects it.
+    await selectFromDropdown('productSizeDropdown', 'L');
+    final sizeL = find.byKey(const Key('sizePill-L'));
+    expect(sizeL, findsOneWidget);
     final sizeMaterial = tester.widget<Material>(
       find.descendant(of: sizeL, matching: find.byType(Material)).first,
     );
-    // Nothing is pre-selected; tapping L selects it (primary background).
     expect(sizeMaterial.color, ShopColors.primary);
 
-    final colourOrange = find.byKey(const Key('colourPill-Orange'));
-    await tester.ensureVisible(colourOrange);
-    await tester.tap(colourOrange);
-    await tester.pumpAndSettle();
+    await selectFromDropdown('productColourDropdown', 'Orange');
+    expect(find.byKey(const Key('colourPill-Orange')), findsOneWidget);
 
     expect(find.text('Variant Initial Stock Matrix'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -283,7 +286,7 @@ void main() {
   testWidgets('add product accepts comma decimals and submits the variant matrix', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(800, 1100);
+    tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -296,34 +299,31 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final scrollable = find.byType(Scrollable).first;
     Future<void> enterField(String key, String value) async {
       final finder = find.byKey(Key(key));
-      await tester.scrollUntilVisible(finder, 120, scrollable: scrollable);
+      await tester.ensureVisible(finder);
       await tester.enterText(finder, value);
     }
 
+    Future<void> selectFromDropdown(String key, String option) async {
+      final dropdown = tester.widget<ShopDropdown<String>>(find.byKey(Key(key)));
+      dropdown.onChanged(option);
+      await tester.pumpAndSettle();
+    }
+
+    await enterField('addProductCategoryField', 'T-Shirts');
     await enterField('addProductNameField', 'Test Shirt');
-    // No defaults: select two sizes and two colours before saving.
-    for (final key in ['sizePill-S', 'sizePill-M']) {
-      final pill = find.byKey(Key(key));
-      await tester.ensureVisible(pill);
-      await tester.tap(pill);
-      await tester.pumpAndSettle();
-    }
-    for (final key in ['colourPill-Black', 'colourPill-White']) {
-      final pill = find.byKey(Key(key));
-      await tester.ensureVisible(pill);
-      await tester.tap(pill);
-      await tester.pumpAndSettle();
-    }
+    // No defaults: pick two sizes and two colours from the dropdowns.
+    await selectFromDropdown('productSizeDropdown', 'S');
+    await selectFromDropdown('productSizeDropdown', 'M');
+    await selectFromDropdown('productColourDropdown', 'Black');
+    await selectFromDropdown('productColourDropdown', 'White');
 
     await enterField('addProductCostPriceField', '12,50');
     await enterField('addProductRetailPriceField', '19.99');
     await enterField('addProductSkuField', 'TEST-SHIRT-001');
 
     final saveButton = find.text('Save Product & Variants');
-    await tester.scrollUntilVisible(saveButton, 120, scrollable: scrollable);
     await tester.tap(saveButton);
     await tester.pumpAndSettle();
 
