@@ -32,9 +32,9 @@ class Settings(BaseSettings):
     supabase_url: str = "https://ceqxnujtapdkhomhiiby.supabase.co"
     supabase_anon_key: str = "sb_publishable_ze1rjVQKXci6LgelzDG1oA_ydGUBSF1"
     supabase_service_role_key: str = ""
-    cors_origins: str = "http://localhost:3000,http://localhost:8080"
-    auth_redirect_url: str = "http://192.168.8.101:8000/auth/confirmed"
-    auth_recovery_redirect_url: str = "http://192.168.8.101:8000/auth/recovery"
+    cors_origins: str = "http://localhost:3000,http://localhost:8080,https://malonda-yanga.onrender.com"
+    auth_redirect_url: str = "https://malonda-yanga.onrender.com/auth/confirmed"
+    auth_recovery_redirect_url: str = "https://malonda-yanga.onrender.com/auth/recovery"
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -792,6 +792,16 @@ async def require_owner(role: str = Depends(current_user_role)) -> None:
         raise HTTPException(
             status_code=403, detail="Shop owner access required."
         )
+
+
+@app.get("/")
+async def root() -> dict[str, str]:
+    return {
+        "status": "ok",
+        "service": "Malonda Yanga API",
+        "version": "1.0.0",
+        "docs": "/docs",
+    }
 
 
 @app.get("/health")
