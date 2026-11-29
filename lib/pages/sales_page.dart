@@ -35,17 +35,12 @@ class _SalesPageState extends State<SalesPage> {
   String? _pendingProductId;
   String _receiptCustomerName = '';
 
-  // Cash tender & change.
-  double _cashReceived = 0;
-
   // Mobile money reference.
   String _momoRef = '';
 
   // Split payment (Cash + MoMo).
   double _splitCash = 0;
   double _splitMomo = 0;
-
-  double get _cashChange => _cashReceived - _total;
 
   /// Product whose name or SKU matches the current search, for the matched
   /// subcategory banner.
@@ -408,10 +403,6 @@ class _SalesPageState extends State<SalesPage> {
                 paymentMethod: _paymentMethod,
                 saleType: _saleType,
                 customerName: _receiptCustomerName,
-                cashReceived: _cashReceived,
-                onCashReceived: (value) =>
-                    setState(() => _cashReceived = value),
-                cashChange: _cashChange,
                 momoRef: _momoRef,
                 onMomoRef: (value) => setState(() => _momoRef = value),
                 splitCash: _splitCash,
@@ -1551,9 +1542,6 @@ class _OrderSummary extends StatelessWidget {
     required this.onComplete,
     this.laybyBalance = 0,
     this.onSetLaybyDeposit,
-    required this.cashReceived,
-    required this.onCashReceived,
-    required this.cashChange,
     required this.momoRef,
     required this.onMomoRef,
     required this.splitCash,
@@ -1583,9 +1571,6 @@ class _OrderSummary extends StatelessWidget {
   final double laybyBalance;
   final ValueChanged<double>? onSetLaybyDeposit;
 
-  final double cashReceived;
-  final ValueChanged<double> onCashReceived;
-  final double cashChange;
   final String momoRef;
   final ValueChanged<String> onMomoRef;
   final double splitCash;
@@ -2091,7 +2076,7 @@ class _OrderSummary extends StatelessWidget {
         ],
         if (paymentMethod == 'Cash') ...[
           const SizedBox(height: 10),
-          _cashCard(),
+          _paymentSummaryCard(),
         ],
         if (paymentMethod == 'Airtel / MTN') ...[
           const SizedBox(height: 10),
@@ -2157,11 +2142,10 @@ class _OrderSummary extends StatelessWidget {
     ),
   );
 
-  Widget _cashCard() {
-    final due = total;
-    final quick = <double>[due, 430, 450, 500, 1000];
+  Widget _paymentSummaryCard() {
+    final paid = total;
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: ShopColors.pale,
         borderRadius: BorderRadius.circular(12),
@@ -2172,98 +2156,45 @@ class _OrderSummary extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.point_of_sale_rounded,
+              const Icon(Icons.assignment_turned_in_rounded,
                   color: ShopColors.primary, size: 16),
               const SizedBox(width: 6),
               const Expanded(
-                child: Text('Amount Received (Cash)',
+                child: Text('Payment Summary',
                     style: TextStyle(
                         color: ShopColors.text,
                         fontSize: 12,
                         fontWeight: FontWeight.w700)),
               ),
-              Text('Due: K${due.toStringAsFixed(2)}',
-                  style: const TextStyle(
-                      color: ShopColors.outline, fontSize: 11)),
             ],
           ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('cashReceivedField'),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (value) => onCashReceived(double.tryParse(value) ?? 0),
-            style: const TextStyle(
-                color: ShopColors.text,
-                fontSize: 16,
-                fontWeight: FontWeight.w800),
-            decoration: InputDecoration(
-              prefixText: 'K  ',
-              prefixStyle: const TextStyle(
-                  color: ShopColors.primary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800),
-              filled: true,
-              fillColor: Colors.white,
-              isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(9),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(9),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final tender in quick)
-                ActionChip(
-                  label: Text(tender == due
-                      ? 'Exact (K${tender.toStringAsFixed(0)})'
-                      : 'K${tender.toStringAsFixed(0)}'),
-                  onPressed: () => onCashReceived(tender),
-                  backgroundColor: Colors.white,
-                  side: BorderSide(
-                      color: ShopColors.outline.withValues(alpha: .4)),
-                  labelStyle: const TextStyle(
-                      color: ShopColors.primary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
+          _summaryLine('Payment Method', 'Cash'),
+          const SizedBox(height: 6),
+          _summaryLine('Items', '$itemCount'),
+          const SizedBox(height: 6),
+          _summaryLine('Total to Pay', 'K${paid.toStringAsFixed(2)}',
+              strong: true),
+          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: cashChange >= 0
-                  ? const Color(0xFF059669)
-                  : const Color(0xFFD97706),
+              color: const Color(0xFF059669),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Row(
               children: [
-                const Icon(Icons.currency_exchange_rounded,
-                    color: Colors.white, size: 22),
+                const Icon(Icons.check_circle_rounded,
+                    color: Colors.white, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(cashChange >= 0 ? 'Change to Return' : 'Shortfall',
+                  child: Text(
+                      'Collect K${paid.toStringAsFixed(2)} in cash to complete this sale',
                       style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700)),
                 ),
-                Text('K${cashChange.abs().toStringAsFixed(2)}',
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900)),
               ],
             ),
           ),
@@ -2271,6 +2202,21 @@ class _OrderSummary extends StatelessWidget {
       ),
     );
   }
+
+  Widget _summaryLine(String label, String value, {bool strong = false}) => Row(
+        children: [
+          Expanded(
+            child: Text(label,
+                style: const TextStyle(
+                    color: ShopColors.outline, fontSize: 12)),
+          ),
+          Text(value,
+              style: TextStyle(
+                  color: strong ? ShopColors.primary : ShopColors.text,
+                  fontSize: strong ? 17 : 12,
+                  fontWeight: strong ? FontWeight.w900 : FontWeight.w700)),
+        ],
+      );
 
   Widget _momoCard() => Container(
     padding: const EdgeInsets.all(10),
