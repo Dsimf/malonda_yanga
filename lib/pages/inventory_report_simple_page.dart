@@ -537,9 +537,10 @@ class _CategoryCardState extends State<_CategoryCard> {
     final remaining = cat['remaining'] as int;
     final subcategories = cat['subcategories'] as List;
 
-    return ShopCard(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Column(
+    return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        child: ShopCard(
+          child: Column(
         children: [
           InkWell(
             onTap: () => setState(() => _expanded = !_expanded),
@@ -579,7 +580,8 @@ class _CategoryCardState extends State<_CategoryCard> {
           ],
         ],
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildMetricColumn(String label, String value, Color color, {String prefix = ''}) => Column(
