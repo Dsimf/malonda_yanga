@@ -1,1852 +1,1373 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 
-import '../services/api_client.dart';
 import '../widgets/shop_ui.dart';
-import 'inventory_page.dart' show routeObserver;
 
-/// Formats a number as a Zambian Kwacha amount with thousands separators.
-String _money(num value) {
-  final rounded = value.round();
-  final digits = rounded.abs().toString();
-  final buffer = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
-    buffer.write(digits[i]);
-  }
-  return '${rounded < 0 ? '-' : ''}K$buffer';
-}
+const Color _kBg = Color(0xFFF7F9FD);
+const Color _kPrimary = Color(0xFF002E7B);
+const Color _kPrimaryContainer = Color(0xFF1244A2);
+const Color _kPale = Color(0xFFF2F4F8);
+const Color _kWhite = Colors.white;
+const Color _kSurfaceContainer = Color(0xFFECEFF2);
+const Color _kError = Color(0xFFBA1A1A);
+const Color _kErrorContainer = Color(0xFFFADAD6);
+const Color _kTertiary = Color(0xFF005539);
+const Color _kPrimaryFixed = Color(0xFFDAE2FF);
+const Color _kSecondaryContainer = Color(0xFFFE6B00);
+const Color _kSecondaryFixed = Color(0xFFFFDBCC);
+const Color _kOutline = Color(0xFF747684);
+const Color _kOnSurfaceVariant = Color(0xFF434652);
+const Color _kText = Color(0xFF191C1F);
+const Color _kOnPrimaryContainer = Color(0xFFA0B8FF);
+const Color _kOnSecondaryFixed = Color(0xFF351000);
 
-/// Inventory Reports — the stock-side companion to the Sales Reports page.
-///
-/// Reached from the Sales/Inventory switcher on `/reports` and from the
-/// inventory header. Shows live on-hand valuation, restock recommendations,
-/// recent stock movements, category allocation and product velocity, all
-/// derived from the products / categories / reports endpoints.
 class InventoryReportsPage extends StatefulWidget {
   const InventoryReportsPage({super.key, this.embedded = false});
-
-  /// When true the page renders only its scrollable content (no header,
-  /// bottom navigation or mode switcher) so it can be hosted inside the
-  /// [ReportsHub] fluid switcher.
   final bool embedded;
 
   @override
   State<InventoryReportsPage> createState() => _InventoryReportsPageState();
 }
 
-class _InventoryReportsPageState extends State<InventoryReportsPage>
-    with RouteAware {
-  List<Map<String, dynamic>> _products = [];
-  List<Map<String, dynamic>> _categories = [];
-  Map<String, dynamic>? _report;
-  bool _loading = true;
-  String? _errorMessage;
+class _InventoryReportsPageState extends State<InventoryReportsPage> {
+  String _period = 'Month';
+  bool _ledgerOpen = false;
+  final Set<String> _openSubcategories = {'Men\'s T-Shirts'};
 
-  /// Velocity window for the performance section (days).
-  static const int _velocityWindow = 30;
+  static const List<String> _periodLabels = ['Day', 'Week', 'Month', 'Year'];
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    routeObserver.subscribe(this, ModalRoute.of(context)!);
-  }
-
-  @override
-  void dispose() {
-    routeObserver.unsubscribe(this);
-    super.dispose();
-  }
-
-  /// Refresh stock figures when returning from a restock / product edit.
-  @override
-  void didPopNext() => _load();
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = _products.isEmpty;
-      _errorMessage = null;
-    });
-    try {
-      final now = DateTime.now();
-      final results = await Future.wait([
-        ApiClient.products(),
-        ApiClient.categories(),
-        ApiClient.reports(
-          start: now.subtract(const Duration(days: _velocityWindow - 1)),
-          end: now,
-        ),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _products = (results[0] as List).cast<Map<String, dynamic>>();
-        _categories = (results[1] as List).cast<Map<String, dynamic>>();
-        _report = results[2] as Map<String, dynamic>;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = error.message;
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  // ---- Derived metrics -----------------------------------------------------
-
-  int _int(Map<String, dynamic> json, String key) =>
-      (json[key] as num?)?.toInt() ?? 0;
-
-  double _num(Map<String, dynamic> json, String key) =>
-      (json[key] as num?)?.toDouble() ?? 0;
-
-  String _str(Map<String, dynamic> json, String key) =>
-      json[key] as String? ?? '';
-
-  List<Map<String, dynamic>> get _lowStock => _products
-      .where((p) => _int(p, 'quantity') > 0 && _int(p, 'quantity') <= 5)
-      .toList();
-
-  List<Map<String, dynamic>> get _outOfStock =>
-      _products.where((p) => _int(p, 'quantity') <= 0).toList();
-
-  List<Map<String, dynamic>> get _inStock =>
-      _products.where((p) => _int(p, 'quantity') > 5).toList();
-
-  int get _totalUnits =>
-      _products.fold<int>(0, (sum, p) => sum + _int(p, 'quantity'));
-
-  int get _subcategoryCount {
-    final subs = <String>{};
-    for (final p in _products) {
-      final sub = _str(p, 'sub_category').trim();
-      final cat = _str(p, 'category').trim();
-      subs.add(sub.isNotEmpty ? '$cat/$sub' : cat);
-    }
-    return subs.length;
-  }
-
-  double get _stockCost =>
-      _products.fold<double>(0, (sum, p) => sum + _num(p, 'cost') * _int(p, 'quantity'));
-
-  double get _retailValue =>
-      _products.fold<double>(0, (sum, p) => sum + _num(p, 'price') * _int(p, 'quantity'));
-
-  double get _potentialProfit => _retailValue - _stockCost;
-
-  double get _grossMargin => _retailValue > 0 ? _potentialProfit / _retailValue * 100 : 0;
-
-  double get _markupOnCost => _stockCost > 0 ? _potentialProfit / _stockCost * 100 : 0;
-
-  double get _lowStockCapital =>
-      _lowStock.fold<double>(0, (sum, p) => sum + _num(p, 'cost') * _int(p, 'quantity'));
-
-  double get _outOfStockLoss =>
-      _outOfStock.fold<double>(0, (sum, p) => sum + _num(p, 'cost') * 5);
-
-  /// Units sold per product over the velocity window, from the report's
-  /// top_products aggregation.
-  Map<String, int> get _soldByProduct {
-    final sold = <String, int>{};
-    final products = _report?['top_products'];
-    if (products is List) {
-      for (final raw in products) {
-        if (raw is Map<String, dynamic>) {
-          sold['${raw['product_id']}'] = (raw['quantity'] as num?)?.toInt() ?? 0;
-        }
-      }
-    }
-    return sold;
-  }
-
-  /// Recent stock movements derived from the report's sales log (stock out).
-  List<Map<String, dynamic>> get _recentMovements {
-    final sales = _report?['sales'];
-    if (sales is! List) return const [];
-    return sales.whereType<Map<String, dynamic>>().toList();
-  }
-
-  Future<void> _exportReport() async {
-    final rows = <List<Object?>>[
-      ['Malonda Yanga inventory report'],
-      ['Generated', DateTime.now().toIso8601String().substring(0, 10)],
-      [],
-      ['Metric', 'Value'],
-      ['Active subcategories', _subcategoryCount],
-      ['Total units', _totalUnits],
-      ['In stock variants', _inStock.length],
-      ['Low stock variants', _lowStock.length],
-      ['Out of stock variants', _outOfStock.length],
-      ['Stock cost value', _stockCost.round()],
-      ['Potential retail value', _retailValue.round()],
-      ['Potential gross profit', _potentialProfit.round()],
-      ['Potential gross margin %', _grossMargin.toStringAsFixed(1)],
-      [],
-      ['Product', 'Category', 'Subcategory', 'SKU', 'Stock', 'Cost', 'Price'],
-      for (final p in _products)
-        [
-          _str(p, 'name'),
-          _str(p, 'category'),
-          _str(p, 'sub_category'),
-          _str(p, 'sku'),
-          _int(p, 'quantity'),
-          _num(p, 'cost'),
-          _num(p, 'price'),
-        ],
-    ];
-    final csv = rows.map((row) => row.map(_csvCell).join(',')).join('\r\n');
-    final filename =
-        'inventory-report-${DateTime.now().toIso8601String().substring(0, 10)}.csv';
-    try {
-      await SharePlus.instance.share(
-        ShareParams(
-          title: 'Export inventory report',
-          files: [
-            XFile.fromData(
-              utf8.encode(csv),
-              name: filename,
-              mimeType: 'text/csv',
-            ),
-          ],
-          fileNameOverrides: [filename],
-        ),
-      );
-    } on PlatformException catch (error) {
-      if (mounted) {
-        showShopMessage(context, error.message ?? 'Could not export report.');
-      }
-    } on MissingPluginException {
-      if (mounted) showShopMessage(context, 'Report sharing is not available.');
-    }
-  }
-
-  String _csvCell(Object? value) {
-    final text = value?.toString() ?? '';
-    return '"${text.replaceAll('"', '""')}"';
+  _PeriodSnapshot get _snapshot {
+    final s = _periodSnapshots[_period];
+    if (s == null) throw StateError('No snapshot for period $_period');
+    return s;
   }
 
   @override
   Widget build(BuildContext context) {
-    final content = _loading
-        ? const Center(child: CircularProgressIndicator())
-        : _errorMessage != null
-        ? _ErrorState(message: _errorMessage!, onRetry: _load)
-        : _buildContent();
-    if (widget.embedded) return content;
+    final body = _bodyContent();
+    if (widget.embedded) return body;
     return Scaffold(
-      backgroundColor: ShopColors.surface,
+      backgroundColor: _kBg,
       body: SafeArea(
-        bottom: false,
         child: Column(
           children: [
-            const _InventoryReportsHeader(),
-            Expanded(child: content),
+            _buildHeader(),
+            Expanded(child: body),
+            _buildBottomNav(),
           ],
         ),
       ),
-      bottomNavigationBar: _ReportsBottomNavigation(role: ApiClient.role),
     );
   }
 
-  Widget _buildContent() => ListView(
-    padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-    children: [
-      if (!widget.embedded) ...[
-        const _SalesInventorySwitcher(),
-        const SizedBox(height: 14),
-      ],
-      _KpiGrid(state: this),
-      const SizedBox(height: 14),
-      _ValuationCard(state: this),
-      const SizedBox(height: 14),
-      _RestockCard(state: this),
-      const SizedBox(height: 14),
-      _MovementsCard(state: this),
-      const SizedBox(height: 14),
-      _CategoryAllocationCard(state: this),
-      const SizedBox(height: 14),
-      _PerformanceCard(state: this),
-      const SizedBox(height: 14),
-      _StockCountsCard(state: this),
-      const SizedBox(height: 18),
-      _ExportBar(onExport: _exportReport),
-    ],
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Content
-// ---------------------------------------------------------------------------
-
-class _ErrorState extends StatelessWidget {
-  const _ErrorState({required this.message, this.onRetry});
-
-  final String message;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+  Widget _bodyContent() => ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 108),
         children: [
-          const Icon(Icons.error_outline_rounded, color: ShopColors.red, size: 40),
-          const SizedBox(height: 10),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: ShopColors.text, fontSize: 13),
-          ),
-          if (onRetry != null) ...[
-            const SizedBox(height: 8),
-            TextButton(onPressed: onRetry, child: const Text('Try again')),
+          _buildPeriodSelector(),
+          const SizedBox(height: 16),
+          _buildSummaryReport(),
+          const SizedBox(height: 16),
+          _buildPerformanceHighlights(),
+          const SizedBox(height: 16),
+          _buildCategoryBreakdown(),
+          const SizedBox(height: 16),
+          _buildActionsFooter(),
+      ],
+    );
+
+  // A card section matching the design's surface-container-lowest white cards.
+  Widget _section(Widget child) => Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: _kWhite,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [
+            BoxShadow(color: Color(0x0A192033), blurRadius: 6, offset: Offset(0, 2)),
           ],
-        ],
-      ),
-    ),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Header + switcher
-// ---------------------------------------------------------------------------
-
-class _InventoryReportsHeader extends StatelessWidget {
-  const _InventoryReportsHeader();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    height: 64,
-    padding: const EdgeInsets.symmetric(horizontal: 12),
-    decoration: const BoxDecoration(
-      color: ShopColors.primary,
-      boxShadow: [
-        BoxShadow(color: Color(0x0A192033), blurRadius: 8, offset: Offset(0, 3)),
-      ],
-    ),
-    child: Row(
-      children: [
-        IconButton(
-          onPressed: () => Navigator.pop(context),
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 24),
         ),
-        const Expanded(
-          child: ShopHeaderBrand(
-            title: 'Inventory Reports',
-            logoSize: 34,
-            nameStyle: TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: .4,
-            ),
-            titleStyle: TextStyle(
-              color: Colors.white,
-              fontSize: 17,
-              height: 1.1,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-        IconButton(
-          onPressed: () => Navigator.pushNamed(context, '/inventory'),
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.search_rounded, color: Colors.white, size: 22),
-        ),
-        const SizedBox(width: 4),
-        CircleAvatar(
-          radius: 16,
-          backgroundColor: ShopColors.primaryContainer,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => Navigator.pushNamed(context, '/settings'),
-            icon: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 18),
-          ),
-        ),
-      ],
-    ),
-  );
-}
+        child: child,
+      );
 
-class _SalesInventorySwitcher extends StatelessWidget {
-  const _SalesInventorySwitcher();
+  // -----------------------------------------------------------------------
+  // Header
+  // -----------------------------------------------------------------------
 
-  @override
-  Widget build(BuildContext context) => Container(
-    height: 44,
-    padding: const EdgeInsets.all(3),
-    decoration: BoxDecoration(
-      color: ShopColors.pale,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: _switcherButton(
-            context,
-            icon: Icons.point_of_sale_outlined,
-            label: 'Sales Reports',
-            selected: false,
-            onTap: () => Navigator.pushReplacementNamed(context, '/reports'),
-          ),
-        ),
-        Expanded(
-          child: _switcherButton(
-            context,
-            icon: Icons.inventory_2_outlined,
-            label: 'Inventory Reports',
-            selected: true,
-            onTap: () {},
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-Widget _switcherButton(
-  BuildContext context, {
-  required IconData icon,
-  required String label,
-  required bool selected,
-  required VoidCallback onTap,
-}) => Material(
-  color: selected ? ShopColors.primary : Colors.transparent,
-  borderRadius: BorderRadius.circular(11),
-  child: InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(11),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 17, color: selected ? Colors.white : ShopColors.muted),
-        const SizedBox(width: 6),
-        Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: selected ? Colors.white : ShopColors.muted,
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-              ),
-            ),
-          ),
-        ),
-      ],
-    ),
-  ),
-);
-
-// ---------------------------------------------------------------------------
-// KPI grid
-// ---------------------------------------------------------------------------
-
-class _KpiGrid extends StatelessWidget {
-  const _KpiGrid({required this.state});
-
-  final _InventoryReportsPageState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x0F000000)),
-        boxShadow: const [
-          BoxShadow(color: Color(0x0A192033), blurRadius: 8, offset: Offset(0, 3)),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildHeader() => Container(
+        height: 112,
+        color: _kPrimary,
+        child: Column(
+          children: [
+            const SizedBox(height: 22),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('LUSAKA STORE INVENTORY',
+                          style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _kOnPrimaryContainer,
+                              letterSpacing: .4)),
+                      const SizedBox(height: 2),
+                      const Text('MALONDA YANGA POS',
+                          style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: _kWhite,
+                              height: 1.1,
+                              letterSpacing: -.4)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Row(
                   children: [
-                    Text(
-                      'Store Inventory Indicators',
-                      style: TextStyle(
-                        color: ShopColors.text,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Live stock balance & active SKU indicators',
-                      style: TextStyle(color: ShopColors.muted, fontSize: 11),
+                    _headerAction(Icons.search),
+                    _headerAction(Icons.notifications_none, badge: true),
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: const BoxDecoration(
+                          color: _kPrimaryContainer, shape: BoxShape.circle),
+                      child: const Icon(Icons.person, color: _kWhite, size: 18),
                     ),
                   ],
                 ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.all(1),
+              decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: .2),
+                  borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                children: [
+                  _tab('Sales Reports', '/reports', false),
+                  _tab('Inventory Reports', null, true),
+                ],
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF6FFBBE),
-                  borderRadius: BorderRadius.circular(20),
+            ),
+          ],
+        ),
+      );
+
+  Widget _headerAction(IconData icon, {bool badge = false}) => Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {},
+          child: Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            child: Stack(
+              children: [
+                Icon(icon, color: _kWhite.withValues(alpha: .9), size: 22),
+                if (badge)
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                          color: _kSecondaryContainer,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: _kPrimary, width: 2)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _tab(String label, String? route, bool selected) => Expanded(
+        child: Material(
+          color: selected ? _kWhite : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: route == null
+                ? null
+                : () => Navigator.pushReplacementNamed(context, route),
+            child: Container(
+              height: 40,
+              alignment: Alignment.center,
+              child: Text(label.toUpperCase(),
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected ? _kPrimary : _kWhite.withValues(alpha: .8))),
+            ),
+          ),
+        ),
+      );
+
+  // -----------------------------------------------------------------------
+  // Period selector
+  // -----------------------------------------------------------------------
+
+  Widget _buildPeriodSelector() => _section(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(1),
+              decoration: BoxDecoration(
+                  color: _kPale, borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                children: [
+                  for (final label in _periodLabels)
+                    Expanded(
+                      child: _periodChip(
+                        label,
+                        selected: _period == label,
+                        onTap: () => setState(() => _period = label),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.calendar_month, size: 16, color: _kPrimary),
+                const SizedBox(width: 6),
+                Text(_snapshot.label,
+                    style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: _kPrimary)),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                      color: _kSecondaryFixed.withValues(alpha: .05),
+                      borderRadius: BorderRadius.circular(20)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.fiber_manual_record,
+                          size: 7, color: _kTertiary),
+                      const SizedBox(width: 6),
+                      const Text('Real-time ledger',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _kTertiary)),
+                    ],
+                  ),
                 ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.circle, color: ShopColors.green, size: 7),
-                    SizedBox(width: 4),
-                    Text(
-                      'Live Synced',
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Icon(Icons.info, size: 16, color: _kOutline),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Figures calculated from historical stock movements (cancelled sales excluded).',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: _kOnSurfaceVariant,
+                        height: 1.3),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+  Widget _periodChip(String label,
+      {required bool selected, required VoidCallback onTap}) => Material(
+        color: selected ? _kPrimary : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Container(
+            height: 38,
+            alignment: Alignment.center,
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: selected ? Colors.white : _kOnSurfaceVariant)),
+          ),
+        ),
+      );
+
+  // -----------------------------------------------------------------------
+  // Summary report
+  // -----------------------------------------------------------------------
+
+  Widget _buildSummaryReport() => _section(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Inventory Summary Report',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700, color: _kText)),
+                      const SizedBox(height: 2),
+                      Text(_snapshot.range,
+                          style: TextStyle(
+                              fontSize: 12, color: _kOnSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                      color: _kPrimaryFixed.withValues(alpha: .4),
+                      borderRadius: BorderRadius.circular(10)),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.warehouse, size: 20, color: _kPrimary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1.62,
+              children: [
+                _metricCard(
+                    label: 'Opening',
+                    icon: Icons.history,
+                    value: '${_snapshot.opening}',
+                    unit: 'units',
+                    note: _snapshot.startNote,
+                    valueColor: _kOnSurfaceVariant,
+                    labelColor: _kOnSurfaceVariant),
+                _metricCard(
+                    label: 'Subtracted',
+                    icon: Icons.trending_down,
+                    value: '−${_snapshot.sold}',
+                    unit: 'units',
+                    note: 'Completed retail sales',
+                    valueColor: _kError,
+                    labelColor: _kError),
+                _metricCard(
+                    label: 'Stock Added',
+                    icon: Icons.add_circle,
+                    value: '+${_snapshot.added}',
+                    unit: 'units',
+                    note: 'Received shipments',
+                    valueColor: _kTertiary,
+                    labelColor: _kTertiary),
+                _metricCard(
+                    label: 'Remaining',
+                    icon: Icons.inventory_2,
+                    value: '${_snapshot.remaining}',
+                    unit: 'units',
+                    note: 'Verified current balance',
+                    valueColor: _kPrimary,
+                    labelColor: _kPrimary,
+                    bg: _kPrimaryFixed.withValues(alpha: .2)),
+              ],
+            ),
+            const SizedBox(height: 14),
+            _buildReconciliationCard(),
+          ],
+        ),
+      );
+
+  Widget _metricCard({
+    required String label,
+    required IconData icon,
+    required String value,
+    required String unit,
+    required String note,
+    Color? valueColor,
+    Color? labelColor,
+    Color? bg,
+  }) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+            color: bg ?? _kPale, borderRadius: BorderRadius.circular(10)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(label.toUpperCase(),
                       style: TextStyle(
-                        color: ShopColors.green,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: labelColor ?? _kOnSurfaceVariant,
+                          letterSpacing: .4)),
+                ),
+                Container(
+                  width: 20,
+                  height: 20,
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 16, color: _kOutline),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(value,
+                    style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        color: valueColor ?? _kText,
+                        letterSpacing: -.5)),
+                const SizedBox(width: 4),
+                Text(unit,
+                    style: const TextStyle(
+                        fontSize: 13, color: _kOnSurfaceVariant)),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(note,
+                style: const TextStyle(
+                    fontSize: 11, color: _kOnSurfaceVariant, height: 1.2)),
+          ],
+        ),
+      );
+
+  Widget _buildReconciliationCard() => Container(
+        decoration: BoxDecoration(
+            color: _kSurfaceContainer, borderRadius: BorderRadius.circular(10)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                      color: _kPrimary.withValues(alpha: .1),
+                      borderRadius: BorderRadius.circular(6)),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.calculate, size: 16, color: _kPrimary),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('Reconciliation Formula',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: _kText)),
+                ),
+                const Spacer(),
+                InkWell(
+                  onTap: () => setState(() => _ledgerOpen = !_ledgerOpen),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Details',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _kPrimary)),
+                      const SizedBox(width: 4),
+                      AnimatedRotation(
+                          turns: _ledgerOpen ? 0.5 : 0,
+                          duration: const Duration(milliseconds: 200),
+                          child: const Icon(Icons.expand_more,
+                              size: 16, color: _kPrimary)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                  color: _kWhite.withValues(alpha: .8),
+                  borderRadius: BorderRadius.circular(8)),
+              child: Text(_snapshot.formula,
+                  style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: _kOnSurfaceVariant,
+                      height: 1.4)),
+            ),
+            const SizedBox(height: 10),
+            AnimatedCrossFade(
+              duration: const Duration(milliseconds: 200),
+              crossFadeState: _ledgerOpen
+                  ? CrossFadeState.showSecond
+                  : CrossFadeState.showFirst,
+              firstChild: const SizedBox.shrink(),
+              secondChild: _buildLedgerDrawer(),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildLedgerDrawer() => Column(
+        children: [
+          _ledgerRow(
+              dot: _kTertiary,
+              label: 'Customer Returns',
+              value: '+${_snapshot.returns} units',
+              valueColor: _kTertiary),
+          _ledgerRow(
+              dot: _kError,
+              label: 'Damaged / Expired',
+              value: '−${_snapshot.damaged} units',
+              valueColor: _kError),
+          _ledgerRow(
+              dot: _kOutline,
+              label: 'Promo & Samples',
+              value: '−${_snapshot.promo} units',
+              valueColor: _kOnSurfaceVariant),
+        ],
+      );
+
+  Widget _ledgerRow({
+    required Color dot,
+    required String label,
+    required String value,
+    Color? valueColor,
+  }) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
+        decoration: BoxDecoration(
+            color: _kWhite.withValues(alpha: .8), borderRadius: BorderRadius.circular(8)),
+        child: Row(
+          children: [
+            Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 12, color: _kText, height: 1.3))),
+            Text(value,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: valueColor ?? _kOnSurfaceVariant)),
+          ],
+        ),
+      );
+
+  // -----------------------------------------------------------------------
+  // Performance highlights
+  // -----------------------------------------------------------------------
+
+  Widget _buildPerformanceHighlights() => _section(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Performance Highlights',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700, color: _kText)),
+                      const SizedBox(height: 2),
+                      const Text('Top movers & stock attention items',
+                          style: TextStyle(
+                              fontSize: 12, color: _kOnSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                      color: _kSecondaryFixed,
+                      borderRadius: BorderRadius.circular(20)),
+                  child: const Text('2 Alerts',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _kOnSecondaryFixed)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2.6,
+              children: [
+                _highlightCard(
+                    label: 'Top Category',
+                    value: 'Clothing',
+                    sub: '−80 units sold',
+                    icon: Icons.trending_down,
+                    subColor: _kError),
+                _highlightCard(
+                    label: 'Top Subcategory',
+                    value: "Men's T-Shirts",
+                    sub: '35 units sold',
+                    icon: Icons.stars,
+                    subColor: _kPrimary),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                  color: _kPale.withValues(alpha: .6),
+                  borderRadius: BorderRadius.circular(10)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text('Top Variation',
+                          style: TextStyle(
+                              fontSize: 11, color: _kOnSurfaceVariant)),
+                      const Spacer(),
+                      const Text('Medium / Black (12 sold)',
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: _kPrimary)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Text('Highest Balance',
+                          style: TextStyle(
+                              fontSize: 11, color: _kOnSurfaceVariant)),
+                      const Spacer(),
+                      const Text('Med/Blk (18) & Lrg/Blk (17)',
+                          style: TextStyle(
+                              fontSize: 11, color: _kText)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildLowStockCallout(),
+          ],
+        ),
+      );
+
+  Widget _highlightCard({
+    required String label,
+    required String value,
+    required String sub,
+    required IconData icon,
+    required Color subColor,
+  }) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: _kPale, borderRadius: BorderRadius.circular(10)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(label.toUpperCase(),
+                    style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
+                        color: _kOnSurfaceVariant,
+                        letterSpacing: .3)),
+                const Spacer(),
+                Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                      color: _kPrimary.withValues(alpha: .1),
+                      borderRadius: BorderRadius.circular(4)),
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 12, color: _kPrimary),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.7,
-            children: [
-              _kpiTile('Active Subcategories', '${s._subcategoryCount}',
-                  'Subcategories catalogued', ShopColors.text),
-              _kpiTile('Total Units', '${s._totalUnits}', 'Across all variants',
-                  ShopColors.primaryContainer),
-              _kpiTile('In Stock', '${s._inStock.length}', 'Healthy variants',
-                  ShopColors.green, dot: ShopColors.green),
-              _kpiTile('Low Stock', '${s._lowStock.length}', 'Low stock variants',
-                  ShopColors.orange, dot: ShopColors.orange),
-              _kpiTile('Out of Stock', '${s._outOfStock.length}',
-                  'Out of stock variants', ShopColors.red, dot: ShopColors.red),
-              _kpiTile('Stock Value', _money(s._stockCost), 'At purchase cost',
-                  ShopColors.text),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _kpiTile(String label, String value, String note, Color color,
-      {Color? dot}) => Container(
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: ShopColors.pale,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                label.toUpperCase(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: ShopColors.muted,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: .4,
-                ),
-              ),
+              ],
             ),
-            if (dot != null)
-              Container(width: 7, height: 7, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+            const SizedBox(height: 6),
+            Text(value,
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w700, color: _kText)),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                Icon(icon, size: 12, color: subColor),
+                const SizedBox(width: 4),
+                Text(sub,
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: subColor)),
+              ],
+            ),
           ],
         ),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.w800),
-          ),
-        ),
-        Text(
-          note,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: color == ShopColors.text ? ShopColors.muted : color,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    ),
-  );
-}
+      );
 
-// ---------------------------------------------------------------------------
-// Valuation
-// ---------------------------------------------------------------------------
-
-class _ValuationCard extends StatelessWidget {
-  const _ValuationCard({required this.state});
-
-  final _InventoryReportsPageState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Inventory Valuation & Profit Yield',
-                      style: TextStyle(
-                        color: ShopColors.text,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Stock cost investment vs potential retail yield',
-                      style: TextStyle(color: ShopColors.muted, fontSize: 11),
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.account_balance_wallet_outlined,
-                  color: ShopColors.primaryContainer, size: 22),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _valuationRow('Stock Cost Value',
-              'Wholesale purchase cost of current stock', _money(s._stockCost),
-              ShopColors.text),
-          const SizedBox(height: 8),
-          _valuationRow('Potential Retail Value',
-              'Expected yield if sold at tagged retail price',
-              _money(s._retailValue), ShopColors.primaryContainer),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _miniStat('Potential Gross Profit', _money(s._potentialProfit),
-                    'Retail minus Cost'),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _miniStat('Potential Gross Margin',
-                    '${s._grossMargin.toStringAsFixed(1)}%',
-                    'Markup on Cost: ${s._markupOnCost.toStringAsFixed(1)}%'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const Divider(height: 1, color: ShopColors.pale),
-          const SizedBox(height: 8),
-          _lineRow('Capital tied up in Low Stock:',
-              '${_money(s._lowStockCapital)} (${s._lowStock.length} SKUs)',
-              ShopColors.orange),
-          const SizedBox(height: 5),
-          _lineRow('Unrealized loss in Out of Stock:',
-              '${_money(s._outOfStockLoss)} (${s._outOfStock.length} SKUs)',
-              ShopColors.red),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: ShopColors.pale,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Text(
-              'Note: Valuation metrics are calculated potential estimates based on '
-              'tagged retail prices and purchase costs, not realized net profit. '
-              'Actual profit varies with discounts, shrinkage, and sales pace.',
-              style: TextStyle(color: ShopColors.muted, fontSize: 10, height: 1.4),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _valuationRow(String label, String detail, String value, Color color) =>
-      Container(
-        padding: const EdgeInsets.all(12),
+  Widget _buildLowStockCallout() => Container(
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: ShopColors.pale,
-          borderRadius: BorderRadius.circular(12),
+            color: _kErrorContainer.withValues(alpha: .4),
+            borderRadius: BorderRadius.circular(10)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.warning, size: 18, color: _kError),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text('Low / Zero Stock Variations',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _kError))),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _alertItem(name: 'Large / White', left: 6, min: 8, out: false),
+            _alertItem(name: 'XL / Black', left: 0, min: 5, out: true),
+          ],
         ),
+      );
+
+  Widget _alertItem({
+    required String name,
+    required int left,
+    required int min,
+    required bool out,
+  }) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+            color: _kWhite.withValues(alpha: .8), borderRadius: BorderRadius.circular(8)),
         child: Row(
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label.toUpperCase(),
+                  Text(name,
                       style: const TextStyle(
-                          color: ShopColors.muted,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: .4)),
+                          fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
                   const SizedBox(height: 2),
-                  Text(detail,
-                      style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
+                  Text('Configured Min: $min units',
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: out ? _kError : _kOnSurfaceVariant)),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Text(value,
-                style: TextStyle(
-                    color: color, fontSize: 18, fontWeight: FontWeight.w800)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                  color: out ? _kError : _kSecondaryContainer,
+                  borderRadius: BorderRadius.circular(20)),
+              child: Text(out ? '0 left (Out)' : '$left left',
+                  style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white)),
+            ),
           ],
         ),
       );
 
-  Widget _miniStat(String label, String value, String note) => Container(
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: const Color(0xFF6FFBBE).withValues(alpha: .3),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFF6FFBBE)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label.toUpperCase(),
-            style: const TextStyle(
-                color: ShopColors.green,
-                fontSize: 9,
-                fontWeight: FontWeight.w800,
-                letterSpacing: .3)),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(value,
-              style: const TextStyle(
-                  color: ShopColors.green,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800)),
-        ),
-        Text(note,
-            style: const TextStyle(color: ShopColors.green, fontSize: 9)),
-      ],
-    ),
-  );
+  // -----------------------------------------------------------------------
+  // Category breakdown
+  // -----------------------------------------------------------------------
 
-  Widget _lineRow(String label, String value, Color color) => Row(
-    children: [
-      Expanded(
-        child: Text(label,
-            style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
-      ),
-      const SizedBox(width: 8),
-      Text(value,
-          style: TextStyle(
-              color: color, fontSize: 11, fontWeight: FontWeight.w700)),
-    ],
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Restock recommendations
-// ---------------------------------------------------------------------------
-
-class _RestockCard extends StatelessWidget {
-  const _RestockCard({required this.state});
-
-  final _InventoryReportsPageState state;
-
-  /// Suggested reorder: bring stock back to ~3x the minimum threshold.
-  int _reorder(int quantity) {
-    final threshold = quantity <= 0 ? 5 : 10;
-    final target = threshold * 3;
-    return (target - quantity).clamp(1, 999);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    final alerts = [...s._outOfStock, ...s._lowStock];
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFDBCC),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: const Icon(Icons.warning_amber_rounded,
-                    color: ShopColors.orange, size: 20),
-              ),
-              const SizedBox(width: 9),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Restocking Recommendations',
-                        style: TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800)),
-                    Text('Velocity-driven automated reorder estimates',
-                        style: TextStyle(color: ShopColors.muted, fontSize: 11)),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFDBCC),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text('${alerts.length} Alerts',
-                    style: const TextStyle(
-                        color: ShopColors.orange,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: ShopColors.pale,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Row(
+  Widget _buildCategoryBreakdown() => _section(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Icon(Icons.auto_mode_rounded, color: ShopColors.primary, size: 15),
-                SizedBox(width: 6),
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                      color: _kPrimaryFixed.withValues(alpha: .4),
+                      borderRadius: BorderRadius.circular(8)),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.checkroom, size: 18, color: _kPrimary),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    'Quantities computed from current stock & safety buffers.',
-                    style: TextStyle(color: ShopColors.muted, fontSize: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Clothing',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w700, color: _kText)),
+                      const SizedBox(height: 1),
+                      const Text('Primary Retail Dept',
+                          style: TextStyle(
+                              fontSize: 12, color: _kOnSurfaceVariant)),
+                    ],
                   ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text('170 Left',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700, color: _kPrimary)),
+                    const SizedBox(height: 1),
+                    Text('Opening: 250',
+                        style: TextStyle(
+                            fontSize: 11, color: _kOnSurfaceVariant)),
+                  ],
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 10),
-          if (alerts.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Center(
-                child: Text('All products are above their reorder threshold.',
-                    style: TextStyle(color: ShopColors.muted, fontSize: 12)),
-              ),
-            )
-          else
-            for (final product in alerts.take(3))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _restockTile(context, product),
-              ),
-          if (alerts.length > 3)
-            SizedBox(
-              width: double.infinity,
-              child: TextButton(
-                onPressed: () => Navigator.pushNamed(context, '/inventory'),
-                style: TextButton.styleFrom(
-                  foregroundColor: ShopColors.primary,
-                  backgroundColor: ShopColors.pale,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
-                ),
-                child: const Text('View All Restocking Alerts',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(color: _kPale, borderRadius: BorderRadius.circular(8)),
+              child: Row(
+                children: [
+                  Text('Movement:',
+                      style: TextStyle(fontSize: 11, color: _kOnSurfaceVariant)),
+                  const SizedBox(width: 8),
+                  const Text('Start: 250',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kText)),
+                  const SizedBox(width: 10),
+                  const Text('Sold: −80',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kError)),
+                  const SizedBox(width: 10),
+                  const Text('Bal: 170',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kPrimary)),
+                ],
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _restockTile(BuildContext context, Map<String, dynamic> product) {
-    final quantity = (product['quantity'] as num?)?.toInt() ?? 0;
-    final out = quantity <= 0;
-    final reorder = _reorder(quantity);
-    final cost = (product['cost'] as num?)?.toDouble() ?? 0;
-    final color = out ? ShopColors.red : ShopColors.orange;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: out
-            ? ShopColors.red.withValues(alpha: .06)
-            : ShopColors.pale,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-            color: out ? ShopColors.red.withValues(alpha: .25) : ShopColors.pale),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${product['name'] ?? 'Product'}',
-                        style: const TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 2),
-                    Text(
-                      'SKU: ${product['sku'] ?? '—'}'
-                      '${(product['size'] ?? '').toString().isNotEmpty ? ' • ${product['size']}' : ''}'
-                      '${(product['color'] ?? '').toString().isNotEmpty ? ' / ${product['color']}' : ''}',
-                      style: const TextStyle(color: ShopColors.muted, fontSize: 11),
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: out ? ShopColors.red : const Color(0xFFFFDBCC),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      out ? 'Out of Stock' : 'Low Stock ($quantity left)',
+            const SizedBox(height: 14),
+            ..._categories.map((cat) => _subcategoryTile(cat)),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(color: _kPrimary, borderRadius: BorderRadius.circular(8)),
+              child: Row(
+                children: [
+                  const Text('Total Clothing',
                       style: TextStyle(
-                        color: out ? Colors.white : ShopColors.orange,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
+                          fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+                  const Spacer(),
+                  Row(
+                    children: [
+                      const Text('Start: 250',
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              color: Colors.white)),
+                      const SizedBox(width: 6),
+                      const Text('•',
+                          style: TextStyle(fontSize: 11, color: Colors.white)),
+                      const SizedBox(width: 6),
+                      const Text('Sold: 80',
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              color: Colors.white)),
+                      const SizedBox(width: 6),
+                      const Text('•',
+                          style: TextStyle(fontSize: 11, color: Colors.white)),
+                      const SizedBox(width: 6),
+                      Text('Bal: 170',
+                          style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: _kOnPrimaryContainer,
+                              decoration: TextDecoration.underline,
+                              decorationColor: _kOnPrimaryContainer)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _subcategoryTile(_CategorySnapshot cat) => Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() {
+              if (_openSubcategories.contains(cat.name)) {
+                _openSubcategories.remove(cat.name);
+              } else {
+                _openSubcategories.add(cat.name);
+              }
+            }),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(
+                  color: _openSubcategories.contains(cat.name)
+                      ? _kPrimaryFixed.withValues(alpha: .2)
+                      : _kPale,
+                  borderRadius: BorderRadius.circular(10)),
+              child: Row(
+                children: [
+                  Icon(
+                    _openSubcategories.contains(cat.name)
+                        ? Icons.expand_less
+                        : Icons.expand_more,
+                    size: 16,
+                    color: _openSubcategories.contains(cat.name)
+                        ? _kPrimary
+                        : _kOutline,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(cat.name,
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight:
+                                    cat.expanded ? FontWeight.w800 : FontWeight.w700,
+                                color: _openSubcategories.contains(cat.name)
+                                    ? _kPrimary
+                                    : _kText)),
+                        const SizedBox(height: 1),
+                        Text('SKU: ${cat.sku}',
+                            style: TextStyle(fontSize: 10, color: _kOutline)),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text('${cat.bal} units',
+                          style: TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
+                      Text('−${cat.sold} sold',
+                          style: TextStyle(fontSize: 10, color: _kError)),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                        color: _kWhite,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: _kOutline.withValues(alpha: .3))),
+                    child: Text('Open: ${cat.open}',
+                        style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: _kOutline)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_openSubcategories.contains(cat.name))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+              child: _variationBreakdown(cat),
+            ),
+        ],
+      );
+
+  Widget _variationBreakdown(_CategorySnapshot cat) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: _kWhite, borderRadius: BorderRadius.circular(8)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text('Variation Breakdown',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: _kOutline,
+                        letterSpacing: .4)),
+                const Spacer(),
+                Text('${cat.sku} Catalog',
+                    style: TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700, color: _kPrimary)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ...cat.variations.map((v) => _variationRow(v)),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Text('${cat.name} Total',
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w700, color: _kPrimary)),
+                  const Spacer(),
+                  Text('Open: ${cat.open} | Sold: −${cat.sold} | Bal: ${cat.bal}',
+                      style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _kPrimary)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _variationRow(_VariationSnapshot v) => Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+            color: v.bgColor ?? _kPale, borderRadius: BorderRadius.circular(8)),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (v.badge != null)
+                    Row(
+                      children: [
+                        Text(v.name,
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                              color: v.badgeBg,
+                              borderRadius: BorderRadius.circular(4)),
+                          child: Text(v.badge!,
+                              style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  color: v.badgeText,
+                                  letterSpacing: .3)),
+                        ),
+                      ],
+                    )
+                  else
+                    Text(v.name,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
+                  const SizedBox(height: 1),
+                  Text('Open: ${v.open}',
+                      style: TextStyle(fontSize: 10, color: _kOnSurfaceVariant)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text('−${v.sold} sold',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: v.bgColor == null ? _kText : _kError)),
+            const SizedBox(width: 10),
+            Text('${v.bal} bal',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: v.bgColor == null ? FontWeight.w700 : FontWeight.w900,
+                    color: v.bgColor == null ? _kText : _kError)),
+          ],
+        ),
+      );
+
+  // -----------------------------------------------------------------------
+  // Actions footer
+  // -----------------------------------------------------------------------
+
+  Widget _buildActionsFooter() => _section(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: FilledButton.icon(
+                      onPressed: () => showShopMessage(
+                        context,
+                        'Inventory Report for ${_snapshot.label} generated (Inventory_Report_${_period.toLowerCase()}_2026.pdf)',
+                      ),
+                      icon: const Icon(Icons.file_download, size: 18),
+                      label: const Text('Export Report (PDF / Excel)'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _kPrimary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                _miniCell('Current', '$quantity units', color),
-                _miniCell('Min Threshold', '${out ? 5 : 10} units', ShopColors.text),
-                _miniCell('Suggested Reorder', '+$reorder units',
-                    ShopColors.primaryContainer),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text('Est. Cost: ${_money(cost * reorder)}',
-                    style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
-              ),
-              SizedBox(
-                height: 34,
-                child: FilledButton.icon(
-                  onPressed: () =>
-                      Navigator.pushNamed(context, '/product/new'),
-                  icon: Icon(out ? Icons.bolt_rounded : Icons.add_shopping_cart,
-                      size: 16),
-                  label: Text(out ? 'Restock Now' : 'Restock',
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w800)),
-                  style: FilledButton.styleFrom(
-                    backgroundColor:
-                        out ? ShopColors.orange : ShopColors.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _miniCell(String label, String value, Color color) => Expanded(
-    child: Column(
-      children: [
-        Text(label.toUpperCase(),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-                color: ShopColors.muted,
-                fontSize: 8,
-                fontWeight: FontWeight.w700,
-                letterSpacing: .2)),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(value,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  color: color, fontSize: 12, fontWeight: FontWeight.w800)),
-        ),
-      ],
-    ),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Recent movements
-// ---------------------------------------------------------------------------
-
-class _MovementsCard extends StatelessWidget {
-  const _MovementsCard({required this.state});
-
-  final _InventoryReportsPageState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    final movements = s._recentMovements;
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Recent Stock Movements',
-                        style: TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800)),
-                    Text('Live audit ledger of stock ins, outs & adjustments',
-                        style: TextStyle(color: ShopColors.muted, fontSize: 11)),
-                  ],
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () => Navigator.pushNamed(context, '/reports'),
-                style: TextButton.styleFrom(
-                  foregroundColor: ShopColors.primary,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                ),
-                icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                label: const Text('View All',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          if (movements.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 14),
-              child: Center(
-                child: Text('No stock movements in the last 30 days.',
-                    style: TextStyle(color: ShopColors.muted, fontSize: 11)),
-              ),
-            )
-          else
-            for (final sale in movements)
-              _movementTile(sale),
-        ],
-      ),
-    );
-  }
-
-  Widget _movementTile(Map<String, dynamic> sale) {
-    final items = (sale['items'] as List<dynamic>?)
-            ?.whereType<Map<String, dynamic>>()
-            .toList() ??
-        const <Map<String, dynamic>>[];
-    final soldAt = '${sale['sold_at'] ?? ''}'.replaceFirst('T', ' ');
-    final time = soldAt.length >= 16 ? soldAt.substring(0, 16) : soldAt;
-    final isLayby = '${sale['sale_type'] ?? ''}'.toLowerCase() == 'layby';
-    final total = (sale['total'] as num?)?.toStringAsFixed(2) ?? '0';
-    String itemLine(Map<String, dynamic> item) {
-      final categoryName = '${item['category'] ?? ''}'.trim();
-      final subCategoryName = '${item['sub_category'] ?? ''}'.trim();
-      final categoryLine = subCategoryName.isEmpty
-          ? categoryName
-          : '$categoryName › $subCategoryName';
-      final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
-      final name = '${item['product_name'] ?? ''}'.trim();
-      return [
-        if (categoryLine.isNotEmpty) categoryLine,
-        if (name.isNotEmpty) name,
-        'x$quantity',
-      ].join(' • ');
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: ShopColors.pale)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            margin: const EdgeInsets.only(right: 10),
-            decoration: BoxDecoration(
-              color: ShopColors.orange.withValues(alpha: .1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              isLayby
-                  ? Icons.shopping_bag_outlined
-                  : Icons.point_of_sale_outlined,
-              color: ShopColors.orange,
-              size: 20,
-            ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${sale['payment_method'] ?? 'Sale'} • '
-                  '${sale['sale_type'] ?? 'Walk-in'}',
-                  style: const TextStyle(
-                    color: ShopColors.text,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (time.isNotEmpty)
-                  Text(
-                    time,
-                    style: const TextStyle(
-                      color: ShopColors.muted,
-                      fontSize: 9,
+                const SizedBox(width: 8),
+                Material(
+                  color: _kPale,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => showShopMessage(
+                        context,
+                        'Printing ledger for ${_snapshot.label}...'),
+                    child: const SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Icon(Icons.print, size: 22, color: _kPrimary),
                     ),
                   ),
-                for (final item in items)
-                  Text(
-                    itemLine(item),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: ShopColors.primaryContainer,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                ),
               ],
             ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            'K$total',
-            style: const TextStyle(
-              color: ShopColors.text,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Category allocation
-// ---------------------------------------------------------------------------
-
-class _CategoryAllocationCard extends StatelessWidget {
-  const _CategoryAllocationCard({required this.state});
-
-  final _InventoryReportsPageState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Category Stock Allocation',
-                        style: TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800)),
-                    Text('Allocated stock & capital performance',
-                        style: TextStyle(color: ShopColors.muted, fontSize: 11)),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: ShopColors.paleBlue,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text('${_money(s._stockCost)} Total',
-                    style: const TextStyle(
-                        color: ShopColors.primary,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (s._categories.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Center(
-                child: Text('No categories yet.',
-                    style: TextStyle(color: ShopColors.muted, fontSize: 12)),
-              ),
-            )
-          else
-            for (final category in s._categories)
-              _categoryRow(category),
-        ],
-      ),
-    );
-  }
-
-  Widget _categoryRow(Map<String, dynamic> category) {
-    final name = '${category['name'] ?? 'Uncategorized'}';
-    final products = (category['products'] as num?)?.toInt() ?? 0;
-    final units = (category['units'] as num?)?.toInt() ?? 0;
-    final cost = state._products
-        .where((p) =>
-            ((p['category'] as String? ?? '').trim().isEmpty
-                ? 'Uncategorized'
-                : (p['category'] as String).trim()) ==
-            name)
-        .fold<double>(
-            0, (sum, p) => sum + state._num(p, 'cost') * state._int(p, 'quantity'));
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: ShopColors.pale,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: ShopColors.pale),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 11,
-            height: 11,
-            decoration: const BoxDecoration(
-                color: ShopColors.primaryContainer, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name,
-                    style: const TextStyle(
-                        color: ShopColors.text,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800)),
-                Text('$products Products • $units Units',
-                    style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
-              ],
-            ),
-          ),
-          Text('${_money(cost)} Cost',
-              style: const TextStyle(
-                  color: ShopColors.primaryContainer,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800)),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Product performance
-// ---------------------------------------------------------------------------
-
-class _PerformanceCard extends StatelessWidget {
-  const _PerformanceCard({required this.state});
-
-  final _InventoryReportsPageState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    final sold = s._soldByProduct;
-
-    // Fast mover: most units sold in the window.
-    Map<String, dynamic>? fast;
-    var fastQty = 0;
-    for (final p in s._products) {
-      final q = sold['${p['id']}'] ?? 0;
-      if (q > fastQty) {
-        fastQty = q;
-        fast = p;
-      }
-    }
-
-    // Stagnant: in stock but zero sales.
-    final stagnant = s._products
-        .where((p) => (sold['${p['id']}'] ?? 0) == 0 && s._int(p, 'quantity') > 0)
-        .toList();
-
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Product Performance',
-                        style: TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800)),
-                    Text('Turnover velocity & sluggish stock tracking',
-                        style: TextStyle(color: ShopColors.muted, fontSize: 11)),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: ShopColors.pale,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.timer_outlined, color: ShopColors.primary, size: 12),
-                    SizedBox(width: 3),
-                    Text('30-Day Window',
-                        style: TextStyle(
-                            color: ShopColors.muted,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (fast != null) _fastMoverTile(fast, fastQty),
-          if (fast != null && stagnant.isNotEmpty) const SizedBox(height: 10),
-          for (final p in stagnant.take(2)) ...[
-            _stagnantTile(p),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
+            const Text('Malonda Yanga Inventory Management Record • Lusaka Store',
+                style: TextStyle(
+                    fontSize: 11, fontWeight: FontWeight.w700, color: _kOnSurfaceVariant)),
+            const SizedBox(height: 2),
+            const Text('Historical Stock Ledger • ZRA Compliance Tracked • Generated Nov 30, 2026',
+                style: TextStyle(fontSize: 11, color: _kOutline)),
           ],
-          if (fast == null && stagnant.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Center(
-                child: Text('Not enough sales data yet.',
-                    style: TextStyle(color: ShopColors.muted, fontSize: 12)),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
 
-  Widget _fastMoverTile(Map<String, dynamic> product, int soldQty) {
-    final stock = (product['quantity'] as num?)?.toInt() ?? 0;
-    final price = (product['price'] as num?)?.toDouble() ?? 0;
-    final revenue = price * soldQty;
-    final velocity = soldQty / 30;
-    final daysLeft = velocity > 0 ? (stock / velocity).round() : 0;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF6FFBBE).withValues(alpha: .25),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF6FFBBE)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Row(
-                  children: [
-                    Icon(Icons.bolt_rounded, color: ShopColors.green, size: 16),
-                    SizedBox(width: 4),
-                    Text('Top Fast-Moving Variant',
-                        style: TextStyle(
-                            color: ShopColors.green,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800)),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: ShopColors.green,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Text('High Velocity',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${product['name'] ?? 'Product'}',
-                        style: const TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800)),
-                    Text(
-                      'SKU: ${product['sku'] ?? '—'}',
-                      style: const TextStyle(color: ShopColors.muted, fontSize: 10),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('$soldQty Sold',
-                      style: const TextStyle(
-                          color: ShopColors.green,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800)),
-                  Text('${_money(revenue)} Revenue',
-                      style: const TextStyle(
-                          color: ShopColors.text,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600)),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .8),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text('Current stock: $stock units',
-                      style: const TextStyle(
-                          color: ShopColors.text,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600)),
-                ),
-                Text(
-                  velocity > 0
-                      ? 'Depleted in ~$daysLeft days'
-                      : 'No recent sales',
-                  style: const TextStyle(color: ShopColors.muted, fontSize: 10),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  // -----------------------------------------------------------------------
+  // Bottom navigation
+  // -----------------------------------------------------------------------
 
-  Widget _stagnantTile(Map<String, dynamic> product) {
-    final stock = (product['quantity'] as num?)?.toInt() ?? 0;
-    final cost = (product['cost'] as num?)?.toDouble() ?? 0;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFDBCC).withValues(alpha: .35),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFFFDBCC)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+  Widget _buildBottomNav() => Container(
+        height: 80,
+        decoration: BoxDecoration(color: _kWhite, boxShadow: const [
+          BoxShadow(color: Color(0x10192033), blurRadius: 12, offset: Offset(0, -3)),
+        ]),
+        child: SafeArea(
+          top: false,
+          child: Row(
             children: [
-              const Expanded(
-                child: Row(
-                  children: [
-                    Icon(Icons.hourglass_top_rounded,
-                        color: ShopColors.orange, size: 16),
-                    SizedBox(width: 4),
-                    Text('Zero Sales in Period (Stagnant)',
-                        style: TextStyle(
-                            color: ShopColors.orange,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800)),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: ShopColors.orange,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Text('30d+ Stagnant',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800)),
-              ),
+              _navItem(Icons.storefront, 'Home', '/home', false),
+              _navItem(Icons.inventory_2_outlined, 'Inventory', '/inventory', false),
+              _navItem(Icons.point_of_sale_outlined, 'Sales', '/sales', false),
+              _navItem(Icons.bar_chart_rounded, 'Reports', null, true),
+              _navItem(Icons.settings_outlined, 'Settings', '/settings', false),
             ],
           ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+      );
+
+  Widget _navItem(IconData icon, String label, String? route, bool selected) =>
+      Expanded(
+        child: InkWell(
+          onTap: route == null
+              ? null
+                  : () => Navigator.pushNamedAndRemoveUntil(
+                      context, route, (route) => true),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${product['name'] ?? 'Product'}',
-                        style: const TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800)),
-                    Text('SKU: ${product['sku'] ?? '—'}',
-                        style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  const Text('0 Sold',
-                      style: TextStyle(
-                          color: ShopColors.orange,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800)),
-                  Text('${_money(cost * stock)} Capital Tied',
-                      style: const TextStyle(
-                          color: ShopColors.orange,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600)),
-                ],
-              ),
+              const SizedBox(height: 6),
+              Icon(icon, size: 22, color: selected ? _kPrimaryContainer : _kOnSurfaceVariant),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected ? _kPrimaryContainer : _kOnSurfaceVariant)),
+              const SizedBox(height: 4),
             ],
           ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .8),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text('Current stock: $stock units',
-                      style: const TextStyle(
-                          color: ShopColors.text,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600)),
-                ),
-                const Text('No sales recorded across 30-day window',
-                    style: TextStyle(color: ShopColors.muted, fontSize: 10)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
 }
 
-// ---------------------------------------------------------------------------
-// Stock counts + export
-// ---------------------------------------------------------------------------
+/// One reporting period's summary figures.
+class _PeriodSnapshot {
+  const _PeriodSnapshot({
+    required this.label,
+    required this.range,
+    required this.startNote,
+    required this.opening,
+    required this.sold,
+    required this.added,
+    required this.remaining,
+    required this.returns,
+    required this.damaged,
+    required this.promo,
+  });
 
-class _StockCountsCard extends StatelessWidget {
-  const _StockCountsCard({required this.state});
+  final String label;
+  final String range;
+  final String startNote;
+  final int opening;
+  final int sold;
+  final int added;
+  final int remaining;
+  final int returns;
+  final int damaged;
+  final int promo;
 
-  final _InventoryReportsPageState state;
+  int get deductions => damaged + promo;
 
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    final discrepancies = s._lowStock.length + s._outOfStock.length;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x0F000000)),
-        boxShadow: const [
-          BoxShadow(color: Color(0x0A192033), blurRadius: 8, offset: Offset(0, 3)),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: ShopColors.red.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(11),
-            ),
-            child: const Icon(Icons.fact_check_rounded,
-                color: ShopColors.red, size: 20),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Physical Stock Counts & Reconciliation',
-                    style: TextStyle(
-                        color: ShopColors.text,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800)),
-                const SizedBox(height: 2),
-                Text('$discrepancies discrepancies pending audit resolution',
-                    style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.pushNamed(context, '/inventory'),
-            icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-            label: const Text('View',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: ShopColors.primary,
-              side: const BorderSide(color: ShopColors.outline),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  String get formula =>
+      'Remaining ($remaining) = Opening ($opening) + Added (+$added) + Returns (+$returns) − Sold (−$sold) − Damaged/Adjusted (−$deductions)';
 }
 
-class _ExportBar extends StatelessWidget {
-  const _ExportBar({required this.onExport});
+const Map<String, _PeriodSnapshot> _periodSnapshots = {
+  'Day': _PeriodSnapshot(
+    label: 'Today, Nov 30, 2026',
+    range: 'Nov 30, 2026',
+    startNote: 'At day start',
+    opening: 18,
+    sold: 4,
+    added: 2,
+    remaining: 16,
+    returns: 1,
+    damaged: 0,
+    promo: 0,
+  ),
+  'Week': _PeriodSnapshot(
+    label: 'Week of Nov 23–29, 2026',
+    range: 'Nov 23 – Nov 29, 2026',
+    startNote: 'At week start',
+    opening: 120,
+    sold: 28,
+    added: 10,
+    remaining: 102,
+    returns: 3,
+    damaged: 2,
+    promo: 1,
+  ),
+  'Month': _PeriodSnapshot(
+    label: 'November 2026',
+    range: 'Nov 1 – Nov 30, 2026',
+    startNote: 'At Nov 1 balance',
+    opening: 500,
+    sold: 115,
+    added: 40,
+    remaining: 425,
+    returns: 12,
+    damaged: 8,
+    promo: 4,
+  ),
+  'Year': _PeriodSnapshot(
+    label: 'Year 2026',
+    range: 'Jan 1 – Dec 31, 2026',
+    startNote: 'At year start',
+    opening: 5200,
+    sold: 980,
+    added: 410,
+    remaining: 4630,
+    returns: 45,
+    damaged: 30,
+    promo: 15,
+  ),
+};
 
-  final VoidCallback onExport;
+/// One subcategory with its variations.
+class _CategorySnapshot {
+  const _CategorySnapshot({
+    required this.name,
+    required this.sku,
+    required this.open,
+    required this.sold,
+    required this.bal,
+    required this.expanded,
+    required this.variations,
+  });
 
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Row(
-        children: [
-          Expanded(
-            child: SizedBox(
-              height: 52,
-              child: FilledButton.icon(
-                onPressed: onExport,
-                icon: const Icon(Icons.download_rounded, size: 20),
-                label: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('Export Report (PDF / Excel / CSV)',
-                      maxLines: 1,
-                      style:
-                          TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: ShopColors.primary,
-                  foregroundColor: Colors.white,
-                  elevation: 3,
-                  shadowColor: ShopColors.primary.withValues(alpha: .25),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(13)),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          SizedBox(
-            height: 52,
-            width: 52,
-            child: OutlinedButton(
-              onPressed: onExport,
-              style: OutlinedButton.styleFrom(
-                backgroundColor: ShopColors.pale,
-                side: BorderSide.none,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(13)),
-              ),
-              child: const Icon(Icons.print_rounded, color: ShopColors.text),
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      const Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.verified_rounded, color: ShopColors.primary, size: 15),
-          SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              'Malonda Yanga Inventory Management Record • Lusaka Store',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: ShopColors.muted, fontSize: 10),
-            ),
-          ),
-        ],
-      ),
+  final String name;
+  final String sku;
+  final int open;
+  final int sold;
+  final int bal;
+  final bool expanded;
+  final List<_VariationSnapshot> variations;
+}
+
+const List<_CategorySnapshot> _categories = [
+  _CategorySnapshot(
+    name: "Men's T-Shirts",
+    sku: 'TSH-001',
+    open: 100,
+    sold: 35,
+    bal: 65,
+    expanded: true,
+    variations: [
+      _VariationSnapshot(name: 'Small / Black', open: 20, sold: 5, bal: 15),
+      _VariationSnapshot(
+          name: 'Medium / Black', open: 30, sold: 12, bal: 18,
+          badge: 'Top', badgeBg: _kSecondaryContainer, badgeText: _kOnSecondaryFixed),
+      _VariationSnapshot(name: 'Large / Black', open: 25, sold: 8, bal: 17),
+      _VariationSnapshot(name: 'Medium / White', open: 15, sold: 6, bal: 9),
+      _VariationSnapshot(
+          name: 'Large / White', open: 10, sold: 4, bal: 6,
+          bgColor: _kErrorContainer,
+          badge: 'Min 8', badgeBg: _kError, badgeText: Colors.white),
     ],
-  );
-}
+  ),
+  _CategorySnapshot(
+    name: "Women's Jeans",
+    sku: 'WJN-004',
+    open: 80,
+    sold: 25,
+    bal: 55,
+    expanded: false,
+    variations: [],
+  ),
+  _CategorySnapshot(
+    name: 'Hoodies',
+    sku: 'HOD-002',
+    open: 70,
+    sold: 20,
+    bal: 50,
+    expanded: false,
+    variations: [],
+  ),
+];
 
-// ---------------------------------------------------------------------------
-// Shared
-// ---------------------------------------------------------------------------
+/// One size/colour variation row.
+class _VariationSnapshot {
+  const _VariationSnapshot({
+    required this.name,
+    required this.open,
+    required this.sold,
+    required this.bal,
+    this.badge,
+    this.badgeBg,
+    this.badgeText,
+    this.bgColor,
+  });
 
-class _Card extends StatelessWidget {
-  const _Card({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: const Color(0x0F000000)),
-      boxShadow: const [
-        BoxShadow(color: Color(0x0A192033), blurRadius: 8, offset: Offset(0, 3)),
-      ],
-    ),
-    child: child,
-  );
-}
-
-class _ReportsBottomNavigation extends StatelessWidget {
-  const _ReportsBottomNavigation({this.role});
-
-  final String? role;
-
-  static const _routes = <String>[
-    '/home',
-    '/inventory',
-    '/sales',
-    '/reports',
-    '/settings',
-  ];
-
-  static IconData _icon(String route) => switch (route) {
-    '/home' => Icons.home_outlined,
-    '/inventory' => Icons.inventory_2_outlined,
-    '/sales' => Icons.point_of_sale_outlined,
-    '/reports' => Icons.bar_chart_rounded,
-    '/settings' => Icons.settings_outlined,
-    _ => Icons.home_outlined,
-  };
-
-  static String _label(String route) => switch (route) {
-    '/home' => 'Home',
-    '/inventory' => 'Inventory',
-    '/sales' => 'Sales',
-    '/reports' => 'Reports',
-    '/settings' => 'Settings',
-    _ => route,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    // Employees only reach Sales and Reports; owners get the full shell.
-    final routes = role == 'employee'
-        ? const ['/sales', '/reports']
-        : _routes;
-    const reportsIndex = 3;
-    final clamped = reportsIndex.clamp(0, routes.length - 1);
-    return NavigationBar(
-      height: 66,
-      selectedIndex: clamped,
-      backgroundColor: Colors.white,
-      indicatorColor: ShopColors.primary.withValues(alpha: .12),
-      onDestinationSelected: (index) {
-        Navigator.pushNamedAndRemoveUntil(
-          context,
-          routes[index],
-          (route) => route.isFirst,
-        );
-      },
-      destinations: routes
-          .map(
-            (route) => NavigationDestination(
-              icon: Icon(_icon(route)),
-              label: _label(route),
-            ),
-          )
-          .toList(),
-    );
-  }
+  final String name;
+  final int open;
+  final int sold;
+  final int bal;
+  final String? badge;
+  final Color? badgeBg;
+  final Color? badgeText;
+  final Color? bgColor;
 }

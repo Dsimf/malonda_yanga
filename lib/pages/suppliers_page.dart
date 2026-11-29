@@ -13,6 +13,7 @@ class SuppliersPage extends StatefulWidget {
 
 class _SuppliersPageState extends State<SuppliersPage> {
   late Future<List<Map<String, dynamic>>> _suppliers;
+  bool _reloadInFlight = false;
 
   @override
   void initState() {
@@ -26,15 +27,21 @@ class _SuppliersPageState extends State<SuppliersPage> {
   }
 
   Future<void> _reload() async {
+    if (_reloadInFlight) return;
+    _reloadInFlight = true;
     final future = ApiClient.suppliers();
     setState(() => _suppliers = future);
-    await future;
+    try {
+      await future;
+    } finally {
+      if (mounted) _reloadInFlight = false;
+    }
   }
 
   Future<void> _editSupplier([Map<String, dynamic>? supplier]) async {
     final values = await showDialog<Map<String, String>>(
       context: context,
-      builder: (_) => _SupplierDialog(supplier: supplier),
+      builder: (_) => SupplierDialog(supplier: supplier),
     );
     if (values == null || !mounted) return;
     try {
@@ -220,16 +227,16 @@ class _SuppliersPageState extends State<SuppliersPage> {
 
 /// Upgraded add/edit supplier pop-up. Owns its controllers and disposes them
 /// in its own State so the disposal happens after the pop animation finishes.
-class _SupplierDialog extends StatefulWidget {
-  const _SupplierDialog({this.supplier});
+class SupplierDialog extends StatefulWidget {
+  const SupplierDialog({super.key, this.supplier});
 
   final Map<String, dynamic>? supplier;
 
   @override
-  State<_SupplierDialog> createState() => _SupplierDialogState();
+  State<SupplierDialog> createState() => SupplierDialogState();
 }
 
-class _SupplierDialogState extends State<_SupplierDialog> {
+class SupplierDialogState extends State<SupplierDialog> {
   late final _name = TextEditingController(
     text: widget.supplier?['name'] as String? ?? '',
   );

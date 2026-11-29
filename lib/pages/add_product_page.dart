@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../pages/inventory_page.dart' show showImageSourceSheet;
+import '../pages/suppliers_page.dart' show SupplierDialog;
 import '../services/api_client.dart';
 import '../widgets/barcode_scanner.dart';
 import '../widgets/shop_dialogs.dart';
@@ -163,6 +164,24 @@ class _AddProductPageState extends State<AddProductPage> {
       });
     } on ApiException {
       // Suppliers optional; field still works offline.
+    }
+  }
+
+  Future<void> _addSupplier() async {
+    final values = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => const SupplierDialog(),
+    );
+    if (values == null || !mounted) return;
+    try {
+      await ApiClient.createSupplier(values);
+      if (!mounted) return;
+      await _loadSuppliers();
+      if (!mounted) return;
+      setState(() => _supplier = values['name']!);
+      showShopMessage(context, 'Supplier added.');
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
     }
   }
 
@@ -504,24 +523,46 @@ class _AddProductPageState extends State<AddProductPage> {
                   onAdd: _addCategoryFromText,
                 ),
                  const SizedBox(height: 12),
-                 if (_suppliers.isNotEmpty)
-                   _Card(
-                     child: Column(
-                       crossAxisAlignment: CrossAxisAlignment.start,
-                       children: [
-                         const _StepHeader(number: 0, title: 'Supplier'),
-                         const SizedBox(height: 8),
-                         ShopDropdown<String>(
-                           value: _supplier.isEmpty ? null : _supplier,
-                           label: 'Supplier',
-                           icon: Icons.local_shipping_outlined,
-                           options: _suppliers,
-                           display: (v) => v,
-                           onChanged: (v) => setState(() => _supplier = v ?? ''),
-                         ),
-                       ],
-                     ),
+                 const SizedBox(height: 12),
+                 _Card(
+                   child: Column(
+                     crossAxisAlignment: CrossAxisAlignment.start,
+                     children: [
+                       const _StepHeader(number: 0, title: 'Supplier'),
+                       const SizedBox(height: 8),
+                       Row(
+                         children: [
+                           Expanded(
+                             child: ShopDropdown<String>(
+                               value: _supplier.isEmpty ? null : _supplier,
+                               label: 'Supplier',
+                               icon: Icons.local_shipping_outlined,
+                               options: _suppliers,
+                               display: (v) => v,
+                               onChanged: (v) => setState(() => _supplier = v ?? ''),
+                             ),
+                           ),
+                           const SizedBox(width: 8),
+                           SizedBox(
+                             height: 48,
+                             child: OutlinedButton.icon(
+                               onPressed: _addSupplier,
+                               icon: const Icon(Icons.add_rounded, size: 18),
+                               label: const Text('Add new'),
+                               style: OutlinedButton.styleFrom(
+                                 foregroundColor: ShopColors.primary,
+                                 side: const BorderSide(color: ShopColors.outline),
+                                 shape: RoundedRectangleBorder(
+                                   borderRadius: BorderRadius.circular(12),
+                                 ),
+                               ),
+                             ),
+                           ),
+                         ],
+                       ),
+                     ],
                    ),
+                 ),
                  const SizedBox(height: 12),
                  _Step2Name(controller: _nameController, parent: _category),
                 const SizedBox(height: 12),
