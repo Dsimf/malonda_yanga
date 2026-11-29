@@ -320,6 +320,12 @@ class _InventoryAppBar extends StatelessWidget {
           visualDensity: VisualDensity.compact,
         ),
         IconButton(
+          onPressed: () => Navigator.pushNamed(context, '/inventory/reports'),
+          icon: const Icon(Icons.bar_chart_rounded, color: Colors.white, size: 22),
+          tooltip: 'Inventory Reports',
+          visualDensity: VisualDensity.compact,
+        ),
+        IconButton(
           onPressed: () => Navigator.pushNamed(context, '/sales'),
           icon: const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 22),
           visualDensity: VisualDensity.compact,

@@ -292,6 +292,8 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
               children: [
+                const _ReportsModeSwitcher(),
+                const SizedBox(height: 10),
                 _PeriodSelector(
                   selected: _period,
                   onSelected: _selectPeriod,
@@ -384,6 +386,74 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
       ),
     ),
     bottomNavigationBar: _ReportsBottomNavigation(role: ApiClient.role),
+  );
+}
+
+class _ReportsModeSwitcher extends StatelessWidget {
+  const _ReportsModeSwitcher();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: 44,
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      color: ShopColors.pale,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: _modeButton(
+            icon: Icons.point_of_sale_outlined,
+            label: 'Sales Reports',
+            selected: true,
+            onTap: () {},
+          ),
+        ),
+        Expanded(
+          child: _modeButton(
+            icon: Icons.inventory_2_outlined,
+            label: 'Inventory Reports',
+            selected: false,
+            onTap: () => Navigator.pushNamed(context, '/inventory/reports'),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _modeButton({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) => Material(
+    color: selected ? ShopColors.primary : Colors.transparent,
+    borderRadius: BorderRadius.circular(11),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(11),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 17, color: selected ? Colors.white : ShopColors.muted),
+          const SizedBox(width: 6),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? Colors.white : ShopColors.muted,
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }
 
