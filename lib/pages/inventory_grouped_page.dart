@@ -1,6 +1,9 @@
-import 'package:flutter/material.dart';
+import 'dart:convert';
 
-import '../pages/inventory_page.dart' show routeObserver;
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../pages/inventory_page.dart' show EditProductDialog, routeObserver;
 import '../services/api_client.dart';
 import '../widgets/shop_ui.dart';
 
@@ -107,126 +110,24 @@ class _InventoryGroupedPageState extends State<InventoryGroupedPage> with RouteA
     return grouped;
   }
 
-  static double? _parseAmount(String input) {
-    final value = input.trim().replaceAll(',', '.');
-    if (value.isEmpty) return null;
-    return double.tryParse(value);
-  }
-
-  static String _amountText(Object? value) {
-    if (value is num) return value.toString();
-    return (value as String? ?? '').toString();
-  }
-
   Future<void> _editProduct(Map<String, dynamic> product) async {
     final id = (product['id'] as String? ?? '').toString();
     if (id.isEmpty) return;
-    final nameCtrl =
-        TextEditingController(text: (product['name'] as String? ?? '').toString());
-    final categoryCtrl =
-        TextEditingController(text: (product['category'] as String? ?? '').toString());
-    final skuCtrl =
-        TextEditingController(text: (product['sku'] as String? ?? '').toString());
-    final costCtrl = TextEditingController(text: _amountText(product['cost']));
-    final priceCtrl = TextEditingController(text: _amountText(product['price']));
-
-    final confirmed = await showDialog<bool>(
+    final result = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Edit product',
-            style: TextStyle(fontWeight: FontWeight.w800, color: ShopColors.text)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: shopInputDecoration('Product name'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: categoryCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: shopInputDecoration('Category'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: skuCtrl,
-                decoration: shopInputDecoration('SKU / Barcode'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: costCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: shopInputDecoration('Cost'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: priceCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: shopInputDecoration('Price'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: FilledButton.styleFrom(backgroundColor: ShopColors.primary),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      builder: (_) => EditProductDialog(product: product),
     );
-
-    final name = nameCtrl.text.trim();
-    final category = categoryCtrl.text.trim();
-    final sku = skuCtrl.text.trim();
-    final cost = _parseAmount(costCtrl.text);
-    final price = _parseAmount(priceCtrl.text);
-    nameCtrl.dispose();
-    categoryCtrl.dispose();
-    skuCtrl.dispose();
-    costCtrl.dispose();
-    priceCtrl.dispose();
-
-    if (confirmed != true || !mounted) return;
-    if (name.isEmpty) {
-      showShopMessage(context, 'Enter a product name.');
-      return;
-    }
-    if (sku.isEmpty) {
-      showShopMessage(context, 'Enter a SKU or barcode.');
-      return;
-    }
-    if (price == null || price <= 0) {
-      showShopMessage(context, 'Enter a valid price greater than 0.');
-      return;
-    }
-    final body = <String, Object?>{
-      'name': name,
-      'category': category,
-      'sku': sku,
-      'price': price,
-    };
-    if (cost != null && cost >= 0) body['cost'] = cost;
+    if (result == null || !mounted) return;
+    final photo = result.remove('_photo') as XFile?;
     try {
-      await ApiClient.updateProduct(id, body);
+      await ApiClient.updateProduct(id, result);
+      if (photo != null) {
+        await ApiClient.uploadProductImage(
+          id,
+          contentType: photo.mimeType ?? 'image/jpeg',
+          imageBase64: base64Encode(await photo.readAsBytes()),
+        );
+      }
       if (!mounted) return;
       showShopMessage(context, 'Product updated.');
       await _load();
@@ -615,6 +516,9 @@ class _ProductCard extends StatelessWidget {
                           child: imageUrl.isNotEmpty
                               ? Image.network(imageUrl,
                                   fit: BoxFit.cover,
+                                  cacheWidth: 160,
+                                  cacheHeight: 160,
+                                  filterQuality: FilterQuality.low,
                                   errorBuilder: (_, _, _) => placeholder)
                               : placeholder,
                         ),

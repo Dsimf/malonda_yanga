@@ -34,10 +34,6 @@ class _SalesPageState extends State<SalesPage> {
   String? _pendingProductId;
   String _receiptCustomerName = '';
 
-  // ZRA VAT (configurable, inclusive pricing).
-  bool _vatEnabled = true;
-  final double _vatRate = 16;
-
   // Cash tender & change.
   double _cashReceived = 0;
 
@@ -48,8 +44,6 @@ class _SalesPageState extends State<SalesPage> {
   double _splitCash = 0;
   double _splitMomo = 0;
 
-  double get _vatPortion =>
-      _vatEnabled ? _total * _vatRate / (100 + _vatRate) : 0;
   double get _cashChange => _cashReceived - _total;
 
   /// Product whose name or SKU matches the current search, for the matched
@@ -81,7 +75,6 @@ class _SalesPageState extends State<SalesPage> {
     return total + product.cost * item.value.quantity;
   });
   double get _grossProfit => _subtotal - _cogs;
-  double get _netProfit => _total - _cogs;
   double get _laybyBalance =>
       _paymentMethod == 'Layby' ? (_total - _laybyDeposit).clamp(0, _total) : 0;
 
@@ -380,14 +373,9 @@ class _SalesPageState extends State<SalesPage> {
                 total: _total,
                 cogs: _cogs,
                 grossProfit: _grossProfit,
-                netProfit: _netProfit,
                 paymentMethod: _paymentMethod,
                 saleType: _saleType,
                 customerName: _receiptCustomerName,
-                vatEnabled: _vatEnabled,
-                vatRate: _vatRate,
-                vatPortion: _vatPortion,
-                onVatChanged: (value) => setState(() => _vatEnabled = value),
                 cashReceived: _cashReceived,
                 onCashReceived: (value) =>
                     setState(() => _cashReceived = value),
@@ -1527,15 +1515,10 @@ class _OrderSummary extends StatelessWidget {
     required this.customerName,
     required this.cogs,
     required this.grossProfit,
-    required this.netProfit,
     required this.onPaymentChanged,
     required this.onComplete,
     this.laybyBalance = 0,
     this.onSetLaybyDeposit,
-    required this.vatEnabled,
-    required this.vatRate,
-    required this.vatPortion,
-    required this.onVatChanged,
     required this.cashReceived,
     required this.onCashReceived,
     required this.cashChange,
@@ -1563,16 +1546,11 @@ class _OrderSummary extends StatelessWidget {
   final String customerName;
   final double cogs;
   final double grossProfit;
-  final double netProfit;
   final ValueChanged<String> onPaymentChanged;
   final VoidCallback? onComplete;
   final double laybyBalance;
   final ValueChanged<double>? onSetLaybyDeposit;
 
-  final bool vatEnabled;
-  final double vatRate;
-  final double vatPortion;
-  final ValueChanged<bool> onVatChanged;
   final double cashReceived;
   final ValueChanged<double> onCashReceived;
   final double cashChange;
@@ -1976,64 +1954,6 @@ class _OrderSummary extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              const Divider(
-                height: 1,
-                color: Color(0xFFC4C6D4),
-              ),
-              const SizedBox(height: 7),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.trending_up_rounded,
-                          size: 15,
-                          color: ShopColors.green,
-                        ),
-                        SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            'Est. Net Profit',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            softWrap: false,
-                            style: TextStyle(
-                              color: ShopColors.muted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: ShopColors.greenPale,
-                        borderRadius: BorderRadius.circular(30),
-                      ),
-                      child: Text(
-                        'Net Profit: K${netProfit.toStringAsFixed(2)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        softWrap: false,
-                        style: const TextStyle(
-                          color: ShopColors.green,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ],
           ),
         ),
@@ -2137,8 +2057,6 @@ class _OrderSummary extends StatelessWidget {
             ],
           ),
         ],
-        const SizedBox(height: 12),
-        _vatCard(),
         if (paymentMethod == 'Cash') ...[
           const SizedBox(height: 10),
           _cashCard(),
@@ -2200,77 +2118,6 @@ class _OrderSummary extends StatelessWidget {
             Text(
               'Secure checkout',
               style: TextStyle(color: Color(0xFF777A89), fontSize: 11),
-            ),
-          ],
-        ),
-      ],
-    ),
-  );
-
-  Widget _vatCard() => Container(
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: ShopColors.pale.withValues(alpha: .7),
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: ShopColors.outline.withValues(alpha: .4)),
-    ),
-    child: Column(
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.account_balance_rounded,
-                color: ShopColors.primary, size: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Apply ZRA VAT',
-                      style: TextStyle(
-                          color: ShopColors.text,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700)),
-                  Text('${vatRate.toStringAsFixed(0)}% Standard Rate (Configurable)',
-                      style: const TextStyle(
-                          color: ShopColors.outline, fontSize: 10)),
-                ],
-              ),
-            ),
-            Switch(
-              value: vatEnabled,
-              onChanged: onVatChanged,
-              activeThumbColor: ShopColors.primary,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: ShopColors.paleBlue,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: const Text('TPIN: 1002948291',
-                  style: TextStyle(
-                      color: ShopColors.primary,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700)),
-            ),
-            const Spacer(),
-            Flexible(
-              child: Text(
-                vatEnabled
-                    ? 'VAT Incl. (${vatRate.toStringAsFixed(0)}%): K${vatPortion.toStringAsFixed(2)}'
-                    : 'VAT Disabled',
-                textAlign: TextAlign.right,
-                style: const TextStyle(
-                    color: ShopColors.primary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700),
-              ),
             ),
           ],
         ),

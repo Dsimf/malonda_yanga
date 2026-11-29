@@ -117,7 +117,7 @@ class _InventoryPageState extends State<InventoryPage> with RouteAware {
   Future<void> _editProduct(_Product product) async {
     final result = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (_) => _EditProductDialog(product: product),
+      builder: (_) => EditProductDialog(product: product.reportArguments),
     );
     if (result == null || !mounted) return;
     final photo = result.remove('_photo') as XFile?;
@@ -1379,36 +1379,34 @@ class _InventoryNavItem extends StatelessWidget {
 // dialog's TextFields — which is what froze the app when saving an image.
 // ---------------------------------------------------------------------------
 
-class _EditProductDialog extends StatefulWidget {
-  const _EditProductDialog({required this.product});
+class EditProductDialog extends StatefulWidget {
+  const EditProductDialog({super.key, required this.product});
 
-  final _Product product;
+  final Map<String, dynamic> product;
 
   @override
-  State<_EditProductDialog> createState() => _EditProductDialogState();
+  State<EditProductDialog> createState() => EditProductDialogState();
 }
 
-class _EditProductDialogState extends State<_EditProductDialog> {
-  late final _name = TextEditingController(text: widget.product.name);
-  late final _category = TextEditingController(text: widget.product.category);
-  late final _subCategory = TextEditingController(
-    text: widget.product.subCategory,
-  );
-  late final _sku = TextEditingController(text: widget.product.sku);
-  late final _size = TextEditingController(text: widget.product.size);
-  late final _color = TextEditingController(text: widget.product.color);
-  late final _cost = TextEditingController(
-    text: widget.product.cost.toString(),
-  );
-  late final _price = TextEditingController(
-    text: widget.product.price.toString(),
-  );
-  late final _stock = TextEditingController(
-    text: widget.product.stock.toString(),
-  );
-  late final _supplier = TextEditingController(
-    text: widget.product.supplierName,
-  );
+class EditProductDialogState extends State<EditProductDialog> {
+  String _str(String key) => (widget.product[key] as String? ?? '').toString();
+
+  String _num(String key) {
+    final value = widget.product[key];
+    if (value is num) return value.toString();
+    return (value as String? ?? '').toString();
+  }
+
+  late final _name = TextEditingController(text: _str('name'));
+  late final _category = TextEditingController(text: _str('category'));
+  late final _subCategory = TextEditingController(text: _str('sub_category'));
+  late final _sku = TextEditingController(text: _str('sku'));
+  late final _size = TextEditingController(text: _str('size'));
+  late final _color = TextEditingController(text: _str('color'));
+  late final _cost = TextEditingController(text: _num('cost'));
+  late final _price = TextEditingController(text: _num('price'));
+  late final _stock = TextEditingController(text: _num('quantity'));
+  late final _supplier = TextEditingController(text: _str('supplier_name'));
   final _formKey = GlobalKey<FormState>();
   XFile? _newPhoto;
   bool _popped = false;
@@ -1453,6 +1451,38 @@ class _EditProductDialogState extends State<_EditProductDialog> {
         showShopMessage(context, 'Could not open camera or gallery.');
       }
     }
+  }
+
+  Widget _previewImage(String imageUrl) {
+    var url = imageUrl;
+    // Treat a relative path as a Supabase public URL.
+    if (!url.startsWith('http')) {
+      url = 'https://malonda-yanga.onrender.com/$url';
+    }
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      // Decode at display size: the preview box is ~150px tall, so decoding a
+      // multi-megapixel product photo at full resolution stalls the UI thread.
+      cacheWidth: 420,
+      cacheHeight: 300,
+      filterQuality: FilterQuality.low,
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return const Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      },
+      errorBuilder: (context, error, stackTrace) => const Icon(
+        Icons.add_a_photo_outlined,
+        size: 36,
+        color: Color(0xFF777A89),
+      ),
+    );
   }
 
   InputDecoration _fieldDecoration(String label) => InputDecoration(
@@ -1511,7 +1541,7 @@ class _EditProductDialogState extends State<_EditProductDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final product = widget.product;
+    final imageUrl = (widget.product['image_url'] as String? ?? '').toString();
     return Dialog(
       backgroundColor: Colors.white,
       insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
@@ -1587,24 +1617,12 @@ class _EditProductDialogState extends State<_EditProductDialog> {
                                     ? Image.file(
                                         File(_newPhoto!.path),
                                         fit: BoxFit.cover,
-                                      )
-                                    : product.imageUrl.isNotEmpty
-                                    ? Image.network(
-                                        product.imageUrl,
-                                        fit: BoxFit.cover,
-                                        // Decode at display size — the dialog
-                                        // box is ~384px wide, so decoding a
-                                        // 1600px photo at full resolution
-                                        // stalls the UI thread (freeze).
                                         cacheWidth: 420,
-                                        errorBuilder:
-                                            (context, error, stackTrace) =>
-                                                const Icon(
-                                                  Icons.add_a_photo_outlined,
-                                                  size: 36,
-                                                  color: Color(0xFF777A89),
-                                                ),
+                                        cacheHeight: 300,
+                                        filterQuality: FilterQuality.low,
                                       )
+                                    : imageUrl.isNotEmpty
+                                    ? _previewImage(imageUrl)
                                     : const Icon(
                                         Icons.add_a_photo_outlined,
                                         size: 36,

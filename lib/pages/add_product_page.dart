@@ -93,7 +93,9 @@ class _AddProductPageState extends State<AddProductPage> {
   final _categoryController = TextEditingController();
 
   String _category = '';
+  String _supplier = '';
   List<String> _categories = [];
+  List<String> _suppliers = [];
   final List<String> _sizes = [..._allSizes];
   final List<_ColourOption> _colours = [
     for (final name in _colourNames) _ColourOption(name, _argbForColour(name)),
@@ -111,6 +113,7 @@ class _AddProductPageState extends State<AddProductPage> {
   void initState() {
     super.initState();
     _loadCategories();
+    _loadSuppliers();
     _loadSavedColors();
   }
 
@@ -139,6 +142,24 @@ class _AddProductPageState extends State<AddProductPage> {
       });
     } on ApiException {
       // Categories are optional; the field still works offline.
+    }
+  }
+
+  Future<void> _loadSuppliers() async {
+    try {
+      final rows = await ApiClient.suppliers();
+      if (!mounted || rows.isEmpty) return;
+      final names = rows
+          .map((r) => (r['name'] as String? ?? '').trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      setState(() {
+        for (final name in names) {
+          if (!_suppliers.contains(name)) _suppliers.add(name);
+        }
+      });
+    } on ApiException {
+      // Suppliers optional; field still works offline.
     }
   }
 
@@ -369,7 +390,7 @@ class _AddProductPageState extends State<AddProductPage> {
         'cost': cost,
         'price': price,
         'quantity': _totalUnits,
-        'supplier_name': '',
+        'supplier_name': _supplier,
         'variants': variants,
       });
       if (!mounted) return;
@@ -446,8 +467,27 @@ class _AddProductPageState extends State<AddProductPage> {
                   }),
                   onAdd: _addCategoryFromText,
                 ),
-                const SizedBox(height: 12),
-                _Step2Name(controller: _nameController, parent: _category),
+                 const SizedBox(height: 12),
+                 if (_suppliers.isNotEmpty)
+                   _Card(
+                     child: Column(
+                       crossAxisAlignment: CrossAxisAlignment.start,
+                       children: [
+                         const _StepHeader(number: 0, title: 'Supplier'),
+                         const SizedBox(height: 8),
+                         ShopDropdown<String>(
+                           value: _supplier.isEmpty ? null : _supplier,
+                           label: 'Supplier',
+                           icon: Icons.local_shipping_outlined,
+                           options: _suppliers,
+                           display: (v) => v,
+                           onChanged: (v) => setState(() => _supplier = v ?? ''),
+                         ),
+                       ],
+                     ),
+                   ),
+                 const SizedBox(height: 12),
+                 _Step2Name(controller: _nameController, parent: _category),
                 const SizedBox(height: 12),
                 _Step3Variants(
                   sizes: _sizes,
