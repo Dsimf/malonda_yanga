@@ -240,6 +240,7 @@ class _LaybyPageState extends State<LaybyPage>
                     fontWeight: FontWeight.w700,
                     letterSpacing: .3,
                   ),
+                  overflow: TextOverflow.ellipsis,
                 ),
                 Text(
                   'Layby Sales',
@@ -248,6 +249,7 @@ class _LaybyPageState extends State<LaybyPage>
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                   ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),

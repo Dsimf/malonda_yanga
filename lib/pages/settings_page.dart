@@ -265,6 +265,7 @@ class _SettingsHeader extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   letterSpacing: .4,
                 ),
+                overflow: TextOverflow.ellipsis,
               ),
               Text(
                 'Settings',
@@ -274,6 +275,7 @@ class _SettingsHeader extends StatelessWidget {
                   height: 1.1,
                   fontWeight: FontWeight.w800,
                 ),
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),

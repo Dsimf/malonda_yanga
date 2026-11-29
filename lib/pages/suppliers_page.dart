@@ -87,6 +87,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     fontWeight: FontWeight.w700,
                     letterSpacing: .3,
                   ),
+                  overflow: TextOverflow.ellipsis,
                 ),
                 Text(
                   'Suppliers',
@@ -95,6 +96,7 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                   ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -120,13 +122,27 @@ class _SuppliersPageState extends State<SuppliersPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text('Could not load suppliers: ${snapshot.error}'),
-                TextButton(onPressed: _reload, child: const Text('Try again')),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _reload,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Try again'),
+                ),
               ],
             ),
           );
         }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Loading suppliers...', style: TextStyle(color: ShopColors.muted)),
+              ],
+            ),
+          );
         }
         final suppliers = snapshot.data!;
         if (suppliers.isEmpty) {

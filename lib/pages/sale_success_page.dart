@@ -691,6 +691,7 @@ class _ReceiptAppBar extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   letterSpacing: .3,
                 ),
+                overflow: TextOverflow.ellipsis,
               ),
               Text(
                 'Sales Receipt',
@@ -699,6 +700,7 @@ class _ReceiptAppBar extends StatelessWidget {
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
                 ),
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
