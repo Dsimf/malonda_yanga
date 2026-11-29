@@ -102,7 +102,10 @@ class _AddProductPageState extends State<AddProductPage> {
   ];
   List<Map<String, String>> _savedColors = [];
   final Set<String> _selectedSizes = {};
-  final Set<String> _selectedColours = {};
+
+  /// Colours available per size — each size can have its own colour range,
+  /// since a size may be sold in colours the other sizes don't come in.
+  final Map<String, Set<String>> _coloursBySize = {};
 
   /// Matrix cell quantities keyed by `size|colour`.
   final Map<String, int> _stock = {};
@@ -204,7 +207,7 @@ class _AddProductPageState extends State<AddProductPage> {
     );
   }
 
-  Future<void> _setCustomColor() async {
+  Future<void> _setCustomColor(String size) async {
     final picked = await showDialog<_PickedColor>(
       context: context,
       builder: (_) => const _ColorPickerDialog(),
@@ -217,7 +220,7 @@ class _AddProductPageState extends State<AddProductPage> {
       if (!_colours.any((c) => c.label == picked.label)) {
         _colours.add(_ColourOption(picked.label, picked.color.toARGB32()));
       }
-      _selectedColours.add(picked.label);
+      (_coloursBySize[size] ??= {}).add(picked.label);
     });
   }
 
@@ -225,35 +228,68 @@ class _AddProductPageState extends State<AddProductPage> {
 
   int _cell(String size, String colour) => _stock[_cellKey(size, colour)] ?? 0;
 
-  int get _totalUnits =>
-      _stock.values.fold(0, (sum, value) => sum + (value < 0 ? 0 : value));
+  /// Colours allowed for [size]; empty set when the size has none yet.
+  Set<String> coloursFor(String size) => _coloursBySize[size] ?? const {};
 
-  int get _variantCount => _selectedSizes.length * _selectedColours.length;
+  /// Every colour chosen on at least one size (for the matrix columns).
+  List<String> get _allSelectedColourLabels => <String>{
+    for (final colours in _coloursBySize.values) ...colours,
+  }.toList();
+
+  List<String> get _selectedSizesList => _selectedSizes.toList();
+
+  int get _totalUnits {
+    var sum = 0;
+    for (final size in _selectedSizes) {
+      for (final colour in coloursFor(size)) {
+        final value = _stock[_cellKey(size, colour)] ?? 0;
+        if (value > 0) sum += value;
+      }
+    }
+    return sum;
+  }
+
+  int get _variantCount => [
+    for (final size in _selectedSizes) ...coloursFor(size),
+  ].length;
 
   double get _cost => _parseAmount(_costController.text) ?? 0;
   double get _price => _parseAmount(_priceController.text) ?? 0;
   double get _margin => _price - _cost;
   double get _marginPercent => _price > 0 ? _margin / _price * 100 : 0;
 
-  List<String> get _selectedColourLabels =>
-      _colours.where((c) => _selectedColours.contains(c.label)).map((c) => c.label).toList();
-
   void _addSize(String size) {
     if (_selectedSizes.contains(size)) return;
-    setState(() => _selectedSizes.add(size));
+    setState(() {
+      _selectedSizes.add(size);
+      _coloursBySize[size] = {};
+    });
   }
 
   void _removeSize(String size) {
-    setState(() => _selectedSizes.remove(size));
+    setState(() {
+      _selectedSizes.remove(size);
+      _coloursBySize.remove(size);
+    });
   }
 
-  void _addColour(String label) {
-    if (_selectedColours.contains(label)) return;
-    setState(() => _selectedColours.add(label));
+  void _addColour(String size, String label) {
+    if ((_coloursBySize[size] ?? {}).contains(label)) return;
+    setState(() => (_coloursBySize[size] ??= {}).add(label));
   }
 
-  void _removeColour(String label) {
-    setState(() => _selectedColours.remove(label));
+  void _removeColour(String size, String label) {
+    setState(() => _coloursBySize[size]?.remove(label));
+  }
+
+  /// Copies the colour range of one size onto every other selected size.
+  void _applyColoursToAllSizes(String fromSize) {
+    final colours = coloursFor(fromSize).toList();
+    setState(() {
+      for (final size in _selectedSizes) {
+        _coloursBySize[size] = {...colours};
+      }
+    });
   }
 
   void _setCell(String size, String colour, int value) {
@@ -332,7 +368,7 @@ class _AddProductPageState extends State<AddProductPage> {
     if (value == null || !mounted) return;
     setState(() {
       for (final size in _selectedSizes) {
-        for (final colour in _selectedColours) {
+        for (final colour in coloursFor(size)) {
           _stock[_cellKey(size, colour)] = value;
         }
       }
@@ -356,7 +392,7 @@ class _AddProductPageState extends State<AddProductPage> {
       showShopMessage(context, 'Choose a main category.');
       return;
     }
-    if (_selectedSizes.isEmpty || _selectedColours.isEmpty) {
+    if (_selectedSizes.isEmpty || _allSelectedColourLabels.isEmpty) {
       showShopMessage(context, 'Select at least one size and one colour.');
       return;
     }
@@ -370,7 +406,7 @@ class _AddProductPageState extends State<AddProductPage> {
     }
     final variants = <Map<String, Object?>>[];
     for (final size in _selectedSizes) {
-      for (final colour in _selectedColourLabels) {
+      for (final colour in coloursFor(size)) {
         variants.add({
           'size': size,
           'color': colour,
@@ -386,7 +422,7 @@ class _AddProductPageState extends State<AddProductPage> {
         'sub_category': '',
         'sku': sku,
         'size': _selectedSizes.first,
-        'color': _selectedColourLabels.isEmpty ? '' : _selectedColourLabels.first,
+        'color': _allSelectedColourLabels.isEmpty ? '' : _allSelectedColourLabels.first,
         'cost': cost,
         'price': price,
         'quantity': _totalUnits,
@@ -492,13 +528,19 @@ class _AddProductPageState extends State<AddProductPage> {
                 _Step3Variants(
                   sizes: _sizes,
                   colours: _colours,
-                  selectedSizes: _selectedSizes,
-                  selectedColours: _selectedColours,
+                  selectedSizes: _selectedSizesList,
+                  coloursBySize: {
+                    for (final entry in _coloursBySize.entries)
+                      entry.key: entry.value.toList(),
+                  },
                   onAddSize: _addSize,
                   onRemoveSize: _removeSize,
-                  onAddColour: _addColour,
-                  onRemoveColour: _removeColour,
+                  onToggleColour: (size, label) =>
+                      coloursFor(size).contains(label)
+                          ? _removeColour(size, label)
+                          : _addColour(size, label),
                   onAddCustomColour: _setCustomColor,
+                  onApplyToAllSizes: _applyColoursToAllSizes,
                 ),
                 const SizedBox(height: 12),
                 _Step4Pricing(
@@ -512,8 +554,8 @@ class _AddProductPageState extends State<AddProductPage> {
                 ),
                 const SizedBox(height: 12),
                 _Step5Matrix(
-                  sizes: _selectedSizes.toList(),
-                  colours: _selectedColourLabels,
+                  sizes: _selectedSizesList,
+                  colours: _allSelectedColourLabels,
                   cell: _cell,
                   onCellChanged: _setCell,
                   totalUnits: _totalUnits,
@@ -911,29 +953,27 @@ class _Step3Variants extends StatelessWidget {
     required this.sizes,
     required this.colours,
     required this.selectedSizes,
-    required this.selectedColours,
+    required this.coloursBySize,
     required this.onAddSize,
     required this.onRemoveSize,
-    required this.onAddColour,
-    required this.onRemoveColour,
+    required this.onToggleColour,
     required this.onAddCustomColour,
+    required this.onApplyToAllSizes,
   });
   final List<String> sizes;
   final List<_ColourOption> colours;
-  final Set<String> selectedSizes;
-  final Set<String> selectedColours;
+  final List<String> selectedSizes;
+
+  /// Colours chosen per size, keyed by size.
+  final Map<String, List<String>> coloursBySize;
   final ValueChanged<String> onAddSize;
   final ValueChanged<String> onRemoveSize;
-  final ValueChanged<String> onAddColour;
-  final ValueChanged<String> onRemoveColour;
-  final VoidCallback onAddCustomColour;
+  final void Function(String size, String label) onToggleColour;
+  final ValueChanged<String> onAddCustomColour;
+  final ValueChanged<String> onApplyToAllSizes;
 
   @override
   Widget build(BuildContext context) {
-    final colourOptions = [
-      for (final colour in colours) colour.label,
-      _kAddCustomColour,
-    ];
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -982,56 +1022,143 @@ class _Step3Variants extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 14),
-          Row(
-            children: [
-              const Expanded(
-                child: Text('Colour',
-                    style: TextStyle(
-                        color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+          const Text('Colours per size',
+              style: TextStyle(
+                  color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text(
+            'Pick the colours each size comes in — sizes do not have to share the same colours.',
+            style: TextStyle(color: ShopColors.muted, fontSize: 11),
+          ),
+          if (selectedSizes.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: Text('Add a size above first, then choose its colours.',
+                  style: TextStyle(color: ShopColors.muted, fontSize: 12)),
+            )
+          else
+            for (final size in selectedSizes)
+              _SizeColourRow(
+                key: Key('sizeColourRow-$size'),
+                size: size,
+                colourOptions: [
+                  for (final colour in colours) colour.label,
+                  _kAddCustomColour,
+                ],
+                selectedColours: coloursBySize[size] ?? const [],
+                colourByLabel: {for (final colour in colours) colour.label: colour},
+                onToggleColour: (label) {
+                  if (label == _kAddCustomColour) {
+                    onAddCustomColour(size);
+                  } else {
+                    onToggleColour(size, label);
+                  }
+                },
+                onRemoveColour: (label) => onToggleColour(size, label),
+                onApplyToAllSizes: () => onApplyToAllSizes(size),
               ),
-              Text('${selectedColours.length} Selected',
-                  style: const TextStyle(color: ShopColors.primary, fontSize: 11)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ShopDropdown<String>(
-            key: const Key('productColourDropdown'),
-            value: null,
-            label: 'Colour',
-            icon: Icons.palette_outlined,
-            options: colourOptions,
-            display: (value) =>
-                value == _kAddCustomColour ? '＋ Add custom colour…' : value,
-            onChanged: (value) {
-              if (value == null) return;
-              if (value == _kAddCustomColour) {
-                onAddCustomColour();
-              } else {
-                onAddColour(value);
-              }
-            },
-          ),
-          if (selectedColours.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final colour in colours)
-                  if (selectedColours.contains(colour.label))
-                    _ColourPill(
-                      key: Key('colourPill-${colour.label}'),
-                      option: colour,
-                      selected: true,
-                      onTap: () => onRemoveColour(colour.label),
-                    ),
-              ],
-            ),
-          ],
         ],
       ),
     );
   }
+}
+
+class _SizeColourRow extends StatelessWidget {
+  const _SizeColourRow({
+    super.key,
+    required this.size,
+    required this.colourOptions,
+    required this.selectedColours,
+    required this.colourByLabel,
+    required this.onToggleColour,
+    required this.onRemoveColour,
+    required this.onApplyToAllSizes,
+  });
+  final String size;
+  final List<String> colourOptions;
+  final List<String> selectedColours;
+  final Map<String, _ColourOption> colourByLabel;
+  final ValueChanged<String> onToggleColour;
+  final ValueChanged<String> onRemoveColour;
+  final VoidCallback onApplyToAllSizes;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(top: 10),
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: ShopColors.pale.withValues(alpha: .6),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: ShopColors.outline.withValues(alpha: .35)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: ShopColors.primary,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text('Size $size',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800)),
+            ),
+            const Spacer(),
+            Text('${selectedColours.length} colours',
+                style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'Copy these colours to every other size',
+              child: InkWell(
+                onTap: onApplyToAllSizes,
+                borderRadius: BorderRadius.circular(10),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(Icons.copy_all_rounded,
+                      size: 18, color: ShopColors.primary),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ShopDropdown<String>(
+          key: Key('colourDropdown-$size'),
+          value: null,
+          label: 'Add colour for size $size',
+          icon: Icons.palette_outlined,
+          options: colourOptions,
+          display: (value) =>
+              value == _kAddCustomColour ? '＋ Add custom colour…' : value,
+          onChanged: (value) {
+            if (value != null) onToggleColour(value);
+          },
+        ),
+        if (selectedColours.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final label in selectedColours)
+                _ColourPill(
+                  key: Key('colourPill-$size-$label'),
+                  option: colourByLabel[label] ??
+                      _ColourOption(label, _argbForColour(label)),
+                  selected: true,
+                  onTap: () => onRemoveColour(label),
+                ),
+            ],
+          ),
+        ],
+      ],
+    ),
+  );
 }
 
 class _Step4Pricing extends StatelessWidget {
