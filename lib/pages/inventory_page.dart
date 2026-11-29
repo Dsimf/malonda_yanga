@@ -11,6 +11,45 @@ import '../widgets/shop_ui.dart';
 final RouteObserver<ModalRoute<void>> routeObserver =
     RouteObserver<ModalRoute<void>>();
 
+const _kAddCustomColour = '__add_custom_colour__';
+const _allSizes = [
+  '28', '30', '32', '34', '36', '38', '40', '42', '44', '46', '48', '50',
+  '52', '54', '56', '58', '60', '62', '64', '66', '68', '70', '72', '74',
+  '76', '78', '80', '82', '84', '86', '88', '90',
+  'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL',
+];
+const _colourNames = [
+  'Black', 'White', 'Cobalt Blue', 'Crimson Red', 'Navy Blue',
+  'Charcoal Grey', 'Olive Green', 'Beige', 'Burgundy', 'Mustard Yellow',
+  'Pink', 'Purple', 'Teal', 'Orange', 'Brown',
+];
+int _argbForColour(String name) {
+  switch (name.toLowerCase()) {
+    case 'black': return 0xFF17191D;
+    case 'white': return 0xFFE6E8EC;
+    case 'cobalt blue': return 0xFF194AA2;
+    case 'crimson red': return 0xFFB3122E;
+    case 'navy blue': return 0xFF1B2A4A;
+    case 'charcoal grey': return 0xFF3A3F47;
+    case 'olive green': return 0xFF6B7A3A;
+    case 'beige': return 0xFFE3D5B8;
+    case 'burgundy': return 0xFF6E1E2B;
+    case 'mustard yellow': return 0xFFD9A400;
+    case 'pink': return 0xFFE86AA6;
+    case 'purple': return 0xFF6A3FB5;
+    case 'teal': return 0xFF0F8A8A;
+    case 'orange': return 0xFFFE6B00;
+    case 'brown': return 0xFF7A4F2F;
+    default: return 0xFF17191D;
+  }
+}
+
+class _ColourOption {
+  const _ColourOption(this.label, this.argb);
+  final String label;
+  final int argb;
+}
+
 class InventoryPage extends StatefulWidget {
   const InventoryPage({super.key});
 
@@ -1372,11 +1411,10 @@ class _InventoryNavItem extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Modern edit-product dialog. Owns all of its text controllers and disposes
-// them in its own State.dispose() — i.e. AFTER the widget tree is fully torn
-// down. The previous inline version disposed 8 controllers the instant
-// showDialog returned, while the pop animation was still rebuilding the
-// dialog's TextFields — which is what froze the app when saving an image.
+// Modern edit-product dialog. Mirrors the add-product flow: product-level
+// fields plus a size × colour variant stock matrix. Owns all of its text
+// controllers and disposes them in its own State.dispose() — i.e. AFTER the
+// widget tree is fully torn down.
 // ---------------------------------------------------------------------------
 
 class EditProductDialog extends StatefulWidget {
@@ -1399,35 +1437,125 @@ class EditProductDialogState extends State<EditProductDialog> {
 
   late final _name = TextEditingController(text: _str('name'));
   late final _category = TextEditingController(text: _str('category'));
-  late final _subCategory = TextEditingController(text: _str('sub_category'));
   late final _sku = TextEditingController(text: _str('sku'));
-  late final _size = TextEditingController(text: _str('size'));
-  late final _color = TextEditingController(text: _str('color'));
   late final _cost = TextEditingController(text: _num('cost'));
   late final _price = TextEditingController(text: _num('price'));
-  late final _stock = TextEditingController(text: _num('quantity'));
   late final _supplier = TextEditingController(text: _str('supplier_name'));
   final _formKey = GlobalKey<FormState>();
   XFile? _newPhoto;
+  bool _saving = false;
   bool _popped = false;
+
+  /// Selected sizes (from existing variants + user additions).
+  final Set<String> _selectedSizes = {};
+
+  /// Colours available per size.
+  final Map<String, Set<String>> _coloursBySize = {};
+
+  /// Matrix cell quantities keyed by `size|colour`.
+  final Map<String, int> _stock = {};
+
+  /// Original variants keyed by `size|colour` for save diffing.
+  final Map<String, Map<String, dynamic>> _originalVariants = {};
+
+  String _cellKey(String size, String colour) => '$size|$colour';
+
+  int _cell(String size, String colour) => _stock[_cellKey(size, colour)] ?? 0;
+
+  Set<String> coloursFor(String size) => _coloursBySize[size] ?? const {};
+
+  List<String> get _selectedSizesList => _selectedSizes.toList();
+
+  List<String> get _allSelectedColourLabels => <String>{
+        for (final colours in _coloursBySize.values) ...colours,
+      }.toList();
+
+  int get _totalUnits {
+    var sum = 0;
+    for (final size in _selectedSizes) {
+      for (final colour in coloursFor(size)) {
+        final value = _stock[_cellKey(size, colour)] ?? 0;
+        if (value > 0) sum += value;
+      }
+    }
+    return sum;
+  }
+
+  int get _variantCount {
+    var count = 0;
+    for (final size in _selectedSizes) {
+      count += coloursFor(size).length;
+    }
+    return count;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeFromProduct();
+  }
+
+  void _initializeFromProduct() {
+    final variants = (widget.product['variants'] as List?) ?? const [];
+    for (final variant in variants) {
+      final size = (variant['size'] as String? ?? '').trim();
+      final colour = (variant['color'] as String? ?? '').trim();
+      final stock = (variant['stock'] as num?)?.toInt() ?? 0;
+      final key = _cellKey(size, colour);
+      _selectedSizes.add(size);
+      _coloursBySize.putIfAbsent(size, () => {}).add(colour);
+      _stock[key] = stock;
+      _originalVariants[key] = Map<String, dynamic>.from(variant);
+    }
+    // Ensure every size has at least the default colour set if empty.
+    for (final size in _selectedSizes) {
+      if (_coloursBySize[size]!.isEmpty) {
+        _coloursBySize[size]!.add('');
+      }
+    }
+  }
 
   @override
   void dispose() {
     for (final controller in [
       _name,
       _category,
-      _subCategory,
       _sku,
-      _size,
-      _color,
       _cost,
       _price,
-      _stock,
       _supplier,
     ]) {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  static double? _parseAmount(String input) {
+    var value = input.trim().replaceAll(RegExp(r'[\sKk]'), '');
+    if (value.isEmpty) return null;
+    final commaIndex = value.lastIndexOf(',');
+    final periodIndex = value.lastIndexOf('.');
+    if (commaIndex >= 0 && periodIndex >= 0) {
+      value = commaIndex > periodIndex
+          ? value.replaceAll('.', '').replaceAll(',', '.')
+          : value.replaceAll(',', '');
+    } else if (commaIndex >= 0) {
+      final commaCount = ','.allMatches(value).length;
+      final decimalComma = commaCount == 1 && value.length - commaIndex - 1 <= 2;
+      value = decimalComma ? value.replaceAll(',', '.') : value.replaceAll(',', '');
+    }
+    return double.tryParse(value);
+  }
+
+  static Color _parseHexColor(String input) {
+    var hex = input.trim().replaceAll('#', '');
+    if (hex.length == 3) {
+      hex = hex.split('').map((c) => c + c).join();
+    }
+    if (hex.length == 6) {
+      hex = 'FF$hex';
+    }
+    return Color(int.parse(hex, radix: 16));
   }
 
   void _pop(Map<String, Object?>? result) {
@@ -1455,15 +1583,12 @@ class EditProductDialogState extends State<EditProductDialog> {
 
   Widget _previewImage(String imageUrl) {
     var url = imageUrl;
-    // Treat a relative path as a Supabase public URL.
     if (!url.startsWith('http')) {
       url = 'https://malonda-yanga.onrender.com/$url';
     }
     return Image.network(
       url,
       fit: BoxFit.cover,
-      // Decode at display size: the preview box is ~150px tall, so decoding a
-      // multi-megapixel product photo at full resolution stalls the UI thread.
       cacheWidth: 420,
       cacheHeight: 300,
       filterQuality: FilterQuality.low,
@@ -1486,23 +1611,23 @@ class EditProductDialogState extends State<EditProductDialog> {
   }
 
   InputDecoration _fieldDecoration(String label) => InputDecoration(
-    labelText: label,
-    filled: true,
-    fillColor: ShopColors.pale,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(13),
-      borderSide: BorderSide.none,
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(13),
-      borderSide: BorderSide.none,
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(13),
-      borderSide: const BorderSide(color: ShopColors.primary, width: 1.3),
-    ),
-  );
+        labelText: label,
+        filled: true,
+        fillColor: ShopColors.pale,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: ShopColors.primary, width: 1.3),
+        ),
+      );
 
   Widget _field(
     TextEditingController controller,
@@ -1510,34 +1635,233 @@ class EditProductDialogState extends State<EditProductDialog> {
     bool number = false,
     IconData? icon,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: 9),
-    child: TextFormField(
-      controller: controller,
-      keyboardType: number
-          ? const TextInputType.numberWithOptions(decimal: true)
-          : TextInputType.text,
-      decoration: _fieldDecoration(label).copyWith(
-        prefixIcon: icon == null
-            ? null
-            : Icon(icon, size: 19, color: ShopColors.primary),
+        padding: const EdgeInsets.only(bottom: 9),
+        child: TextFormField(
+          controller: controller,
+          keyboardType: number
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.text,
+          decoration: _fieldDecoration(label).copyWith(
+            prefixIcon: icon == null
+                ? null
+                : Icon(icon, size: 19, color: ShopColors.primary),
+          ),
+          validator: (value) {
+            if (value == null || value.trim().isEmpty) return 'Required';
+            if (number) {
+              final parsed = num.tryParse(value.trim());
+              if (parsed == null) return 'Enter a valid number';
+              if (label == 'Cost' && parsed < 0) return 'Must be 0 or more';
+              if (label == 'Retail price' && parsed <= 0) {
+                return 'Must be greater than 0';
+              }
+            }
+            return null;
+          },
+        ),
+      );
+
+  void _addSize(String size) {
+    if (_selectedSizes.contains(size)) return;
+    setState(() {
+      _selectedSizes.add(size);
+      _coloursBySize[size] = {};
+    });
+  }
+
+  void _removeSize(String size) {
+    setState(() {
+      _selectedSizes.remove(size);
+      _coloursBySize.remove(size);
+      _stock.removeWhere((key, _) => key.startsWith('$size|'));
+      _originalVariants.removeWhere((key, _) => key.startsWith('$size|'));
+    });
+  }
+
+  void _addColour(String size, String label) {
+    if ((_coloursBySize[size] ?? {}).contains(label)) return;
+    setState(() => (_coloursBySize[size] ??= {}).add(label));
+  }
+
+  void _removeColour(String size, String label) {
+    setState(() {
+      _coloursBySize[size]?.remove(label);
+      _stock.remove(_cellKey(size, label));
+    });
+  }
+
+  void _setCell(String size, String colour, int value) {
+    setState(() => _stock[_cellKey(size, colour)] = value < 0 ? 0 : value);
+  }
+
+  Future<void> _bulkFill() async {
+    final controller = TextEditingController();
+    final value = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Bulk fill stock',
+            style: TextStyle(fontWeight: FontWeight.w800, color: ShopColors.text)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: shopInputDecoration('Units per variant'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, int.tryParse(controller.text) ?? 0),
+            style: FilledButton.styleFrom(backgroundColor: ShopColors.primary),
+            child: const Text('Fill all'),
+          ),
+        ],
       ),
-      validator: (value) {
-        if (value == null || value.trim().isEmpty) return 'Required';
-        if (number) {
-          final parsed = num.tryParse(value.trim());
-          if (parsed == null) return 'Enter a valid number';
-          if (label == 'Cost' && parsed < 0) return 'Must be 0 or more';
-          if (label == 'Retail price' && parsed <= 0) {
-            return 'Must be greater than 0';
-          }
-          if (label == 'Stock quantity' && (parsed < 0 || parsed % 1 != 0)) {
-            return 'Enter a whole number of 0 or more';
+    );
+    if (value == null || !mounted) return;
+    setState(() {
+      for (final size in _selectedSizes) {
+        for (final colour in coloursFor(size)) {
+          _stock[_cellKey(size, colour)] = value;
+        }
+      }
+    });
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    final name = _name.text.trim();
+    final sku = _sku.text.trim();
+    final category = _category.text.trim();
+    final cost = _parseAmount(_cost.text);
+    final price = _parseAmount(_price.text);
+    if (name.isEmpty) {
+      showShopMessage(context, 'Enter a product name.');
+      return;
+    }
+    if (sku.isEmpty) {
+      showShopMessage(context, 'Enter a SKU or barcode.');
+      return;
+    }
+    if (category.isEmpty) {
+      showShopMessage(context, 'Enter a main category.');
+      return;
+    }
+    if (cost == null || !cost.isFinite || cost < 0) {
+      showShopMessage(context, 'Enter a valid cost price of 0 or more.');
+      return;
+    }
+    if (price == null || !price.isFinite || price <= 0) {
+      showShopMessage(context, 'Enter a valid retail price greater than 0.');
+      return;
+    }
+
+    final productId = (widget.product['id'] as String? ?? '').toString();
+    if (productId.isEmpty) {
+      showShopMessage(context, 'Cannot save: missing product id.');
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      // 1. Update product-level fields.
+      await ApiClient.updateProduct(
+        productId,
+        {
+          'name': name,
+          'category': category,
+          'sub_category': '',
+          'sku': sku,
+          'cost': cost,
+          'price': price,
+          'supplier_name': _supplier.text.trim(),
+          'quantity': _totalUnits,
+        },
+      );
+
+      // 2. Sync variants: add new, update stock on existing, remove deleted.
+      final existingKeys = _originalVariants.keys.toSet();
+      final currentKeys = <String>{};
+      for (final size in _selectedSizes) {
+        for (final colour in coloursFor(size)) {
+          final key = _cellKey(size, colour);
+          currentKeys.add(key);
+          final variant = _originalVariants[key];
+          final newStock = _stock[key] ?? 0;
+          if (variant == null) {
+            // New variant.
+            await ApiClient.addProductVariant(
+              productId,
+              {'size': size, 'color': colour, 'stock': newStock},
+            );
+          } else {
+            final oldStock = (variant['stock'] as num?)?.toInt() ?? 0;
+            final variantId = (variant['id'] as String? ?? '').toString();
+            if (newStock != oldStock && variantId.isNotEmpty) {
+              await ApiClient.adjustVariantStock(
+                productId,
+                variantId,
+                {'stock': newStock, 'reason': 'Variant stock updated', 'actor': 'Owner'},
+              );
+            }
           }
         }
-        return null;
-      },
-    ),
-  );
+      }
+
+      // Remove variants that are no longer in the matrix.
+      for (final key in existingKeys.difference(currentKeys)) {
+        final variant = _originalVariants[key];
+        final variantId = (variant?['id'] as String? ?? '').toString();
+        if (variantId.isNotEmpty) {
+          await ApiClient.deleteProductVariant(productId, variantId);
+        }
+      }
+
+      // 3. Upload photo if changed.
+      if (_newPhoto != null) {
+        try {
+          final image = _newPhoto!;
+          await ApiClient.uploadProductImage(
+            productId,
+            contentType: image.mimeType ?? 'image/jpeg',
+            imageBase64: base64Encode(await image.readAsBytes()),
+          );
+        } on ApiException catch (error) {
+          if (!mounted) return;
+          showShopMessage(
+            context,
+            'Product saved, but its photo could not be uploaded: ${error.message}',
+          );
+        }
+      }
+
+      if (!mounted) return;
+      _pop({
+        'name': name,
+        'category': category,
+        'sub_category': '',
+        'sku': sku,
+        'cost': cost,
+        'price': price,
+        'quantity': _totalUnits,
+        'supplier_name': _supplier.text.trim(),
+        '_photo': _newPhoto,
+      });
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  // Controllers accessed via helper for pricing parse.
+  String get _costControllerText => _cost.text;
+  String get _priceControllerText => _price.text;
 
   @override
   Widget build(BuildContext context) {
@@ -1673,30 +1997,119 @@ class EditProductDialogState extends State<EditProductDialog> {
                         'Main Category',
                         icon: Icons.category_outlined,
                       ),
-                      _field(
-                        _subCategory,
-                        'Sub Category',
-                        icon: Icons.subdirectory_arrow_right_rounded,
-                      ),
                       _field(_sku, 'SKU', icon: Icons.qr_code_rounded),
-                      _field(_size, 'Size', icon: Icons.straighten_rounded),
-                      _field(_color, 'Color', icon: Icons.palette_outlined),
+                      const SizedBox(height: 10),
+                      // Variant selector header
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text('Variants',
+                                style: TextStyle(
+                                    color: ShopColors.text,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                          Text('${_variantCount} combinations',
+                              style: const TextStyle(
+                                  color: ShopColors.primary, fontSize: 11)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      // Size selector
+                      ShopDropdown<String>(
+                        value: null,
+                        label: 'Add size',
+                        icon: Icons.straighten_rounded,
+                        options: _allSizes
+                            .where((s) => !_selectedSizes.contains(s))
+                            .toList(),
+                        display: (size) => size,
+                        itemIcon: (_) => Icons.aspect_ratio_rounded,
+                        onChanged: (value) {
+                          if (value != null) _addSize(value);
+                        },
+                      ),
+                      if (_selectedSizes.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final size in _selectedSizesList)
+                              _SizePill(
+                                label: size,
+                                onTap: () => _removeSize(size),
+                              ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      // Colours per size
+                      if (_selectedSizes.isNotEmpty)
+                        const Text('Colours per size',
+                            style: TextStyle(
+                                color: ShopColors.text,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Pick the colours each size comes in.',
+                        style: TextStyle(color: ShopColors.muted, fontSize: 11),
+                      ),
+                      if (_selectedSizes.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Text('Add a size above first, then choose its colours.',
+                              style: TextStyle(color: ShopColors.muted, fontSize: 12)),
+                        )
+                      else
+                        for (final size in _selectedSizesList)
+                          _SizeColourRow(
+                            key: Key('sizeColourRow-$size'),
+                            size: size,
+                            colourOptions: [
+                              for (final name in _colourNames) name,
+                              _kAddCustomColour,
+                            ],
+                            selectedColours: coloursBySizeList(size),
+                            colourByLabel: {
+                              for (final name in _colourNames)
+                                name: _ColourOption(name, _argbForColour(name)),
+                            },
+                            onToggleColour: (label) {
+                              if (label == _kAddCustomColour) {
+                                _setCustomColor(size);
+                              } else {
+                                _addColour(size, label);
+                              }
+                            },
+                            onRemoveColour: (label) => _removeColour(size, label),
+                          ),
+                      const SizedBox(height: 14),
+                      // Variant stock matrix
+                      if (_selectedSizes.isNotEmpty && _allSelectedColourLabels.isNotEmpty)
+                        _VariantMatrixEditor(
+                          sizes: _selectedSizesList,
+                          colours: _allSelectedColourLabels,
+                          cell: _cell,
+                          onCellChanged: _setCell,
+                          totalUnits: _totalUnits,
+                          variantCount: _variantCount,
+                          onBulkFill: _bulkFill,
+                        ),
+                      const SizedBox(height: 10),
+                      // Pricing
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: _field(_cost, 'Cost', number: true)),
-                          const SizedBox(width: 9),
+                          Expanded(child: _field(_cost, 'Cost Price', number: true)),
+                          const SizedBox(width: 10),
                           Expanded(
-                            child: _field(_price, 'Retail price', number: true),
+                            child: _field(_price, 'Retail Price', number: true),
                           ),
                         ],
                       ),
-                      _field(
-                        _stock,
-                        'Stock quantity',
-                        number: true,
-                        icon: Icons.inventory_outlined,
-                      ),
+                      const SizedBox(height: 10),
                       _field(
                         _supplier,
                         'Supplier name',
@@ -1714,7 +2127,7 @@ class EditProductDialogState extends State<EditProductDialog> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () => _pop(null),
+                      onPressed: _saving ? null : () => _pop(null),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: ShopColors.muted,
                         side: const BorderSide(color: Color(0xFFDDE0E8)),
@@ -1729,22 +2142,7 @@ class EditProductDialogState extends State<EditProductDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: FilledButton(
-                      onPressed: () {
-                        if (!_formKey.currentState!.validate()) return;
-                        _pop({
-                          'name': _name.text.trim(),
-                          'category': _category.text.trim(),
-                          'sub_category': _subCategory.text.trim(),
-                          'sku': _sku.text.trim(),
-                          'size': _size.text.trim(),
-                          'color': _color.text.trim(),
-                          'cost': double.parse(_cost.text),
-                          'price': double.parse(_price.text),
-                          'quantity': int.parse(_stock.text),
-                          'supplier_name': _supplier.text.trim(),
-                          '_photo': ?_newPhoto,
-                        });
-                      },
+                      onPressed: _saving ? null : _save,
                       style: FilledButton.styleFrom(
                         backgroundColor: ShopColors.primary,
                         padding: const EdgeInsets.symmetric(vertical: 13),
@@ -1763,6 +2161,472 @@ class EditProductDialogState extends State<EditProductDialog> {
       ),
     );
   }
+
+  List<String> coloursBySizeList(String size) =>
+      coloursFor(size).toList();
+
+  void _setCustomColor(String size) {
+    // Reuse the colour picker from add_product via a simple inline dialog.
+    showDialog<Color?>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Custom colour',
+            style: TextStyle(fontWeight: FontWeight.w800, color: ShopColors.text)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Enter hex colour (e.g. #FF5733):',
+                style: TextStyle(color: ShopColors.muted, fontSize: 12)),
+            const SizedBox(height: 10),
+            TextField(
+              autofocus: true,
+              decoration: shopInputDecoration('#FF5733'),
+              onSubmitted: (value) {
+                try {
+                  final color = _parseHexColor(value);
+                  Navigator.pop(dialogContext, color);
+                } catch (_) {
+                  showShopMessage(context, 'Invalid hex colour.');
+                }
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    ).then((color) {
+      if (color == null || !mounted) return;
+      final label = 'Custom ${color.toARGB32().toRadixString(16).padLeft(6, '0')}';
+      setState(() {
+        if (!_colourNames.contains(label)) {
+          // Add to available colours for this session.
+        }
+        (_coloursBySize[size] ??= {}).add(label);
+      });
+    });
+  }
+
+  Widget _buildSizeColourRow(String size) {
+    // Inline handler kept for layout simplicity.
+    return const SizedBox.shrink();
+  }
+}
+
+/// Colour pill used inside the edit dialog.
+class _SizePill extends StatelessWidget {
+  const _SizePill({required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: ShopColors.primary.withValues(alpha: .12),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: ShopColors.primary.withValues(alpha: .4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label,
+                style: const TextStyle(
+                    color: ShopColors.primary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700)),
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(20),
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(Icons.close, size: 14, color: ShopColors.primary),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// Size × colour row inside the edit dialog.
+class _SizeColourRow extends StatelessWidget {
+  const _SizeColourRow({
+    super.key,
+    required this.size,
+    required this.colourOptions,
+    required this.selectedColours,
+    required this.colourByLabel,
+    required this.onToggleColour,
+    required this.onRemoveColour,
+  });
+  final String size;
+  final List<String> colourOptions;
+  final List<String> selectedColours;
+  final Map<String, _ColourOption> colourByLabel;
+  final ValueChanged<String> onToggleColour;
+  final ValueChanged<String> onRemoveColour;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: ShopColors.pale.withValues(alpha: .6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: ShopColors.outline.withValues(alpha: .35)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: ShopColors.primary,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text('Size $size',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800)),
+                ),
+                const Spacer(),
+                Text('${selectedColours.length} colours',
+                    style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ShopDropdown<String>(
+              key: Key('colourDropdown-$size'),
+              value: null,
+              label: 'Add colour for size $size',
+              icon: Icons.palette_outlined,
+              options: colourOptions,
+              display: (value) =>
+                  value == _kAddCustomColour ? '＋ Add custom colour…' : value,
+              onChanged: (value) {
+                if (value != null) onToggleColour(value);
+              },
+            ),
+            if (selectedColours.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final label in selectedColours)
+                    _ColourPill(
+                      key: Key('colourPill-$size-$label'),
+                      option: colourByLabel[label] ??
+                          _ColourOption(label, _argbForColour(label)),
+                      selected: true,
+                      onTap: () => onRemoveColour(label),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+}
+
+/// Colour pill with remove action.
+class _ColourPill extends StatelessWidget {
+  const _ColourPill({
+    super.key,
+    required this.option,
+    required this.selected,
+    required this.onTap,
+  });
+  final _ColourOption option;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: option.argb != 0
+              ? Color(option.argb).withValues(alpha: .15)
+              : ShopColors.pale,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+              color: Color(option.argb != 0 ? option.argb : 0xFFC4C6D4)
+                  .withValues(alpha: .5)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: Color(option.argb != 0 ? option.argb : 0xFF9BA0AE),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(option.label,
+                style: TextStyle(
+                    color: ShopColors.text,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700)),
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(20),
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(Icons.close, size: 14, color: ShopColors.text),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// Variant stock matrix editor inside the edit dialog.
+class _VariantMatrixEditor extends StatelessWidget {
+  const _VariantMatrixEditor({
+    required this.sizes,
+    required this.colours,
+    required this.cell,
+    required this.onCellChanged,
+    required this.totalUnits,
+    required this.variantCount,
+    required this.onBulkFill,
+  });
+  final List<String> sizes;
+  final List<String> colours;
+  final int Function(String size, String colour) cell;
+  final void Function(String size, String colour, int value) onCellChanged;
+  final int totalUnits;
+  final int variantCount;
+  final VoidCallback onBulkFill;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Variant Stock Matrix',
+                        style: TextStyle(
+                            color: ShopColors.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800)),
+                    SizedBox(height: 2),
+                    Text('Per-size & colour stock',
+                        style: TextStyle(color: ShopColors.muted, fontSize: 11)),
+                  ],
+                ),
+              ),
+              TextButton.icon(
+                onPressed: onBulkFill,
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: const Text('Bulk Fill'),
+                style: TextButton.styleFrom(
+                    foregroundColor: ShopColors.primary,
+                    backgroundColor: ShopColors.pale,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9))),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text('$sizes.size × $colours.size = $variantCount variants',
+              style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Column(
+              children: [
+                _matrixHeader(colours),
+                for (final size in sizes) _matrixRow(size, colours),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: ShopColors.pale,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: ShopColors.outline.withValues(alpha: .4)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warehouse_rounded, color: ShopColors.green, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('$totalUnits units total',
+                          style: const TextStyle(
+                              color: ShopColors.text,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800)),
+                      Text('Across $variantCount variant combinations',
+                          style: const TextStyle(color: ShopColors.muted, fontSize: 11)),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: ShopColors.green,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text('$totalUnits in Stock',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+
+  Widget _matrixHeader(List<String> colours) => Row(
+        children: [
+          const SizedBox(
+              width: 44,
+              child: Text('Size',
+                  style: TextStyle(
+                      color: ShopColors.muted, fontSize: 11, fontWeight: FontWeight.w700))),
+          for (final colour in colours)
+            SizedBox(
+              width: 66,
+              child: Center(
+                child: Text(colour,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: ShopColors.muted, fontSize: 11, fontWeight: FontWeight.w700)),
+              ),
+            ),
+          const SizedBox(
+              width: 58,
+              child: Text('Subtotal',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                      color: ShopColors.muted, fontSize: 11, fontWeight: FontWeight.w700))),
+        ],
+      );
+
+  Widget _matrixRow(String size, List<String> colours) {
+    final subtotal = colours.fold<int>(0, (sum, colour) => sum + cell(size, colour));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 44,
+            child: Text(size,
+                style: const TextStyle(
+                    color: ShopColors.primary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800)),
+          ),
+          for (final colour in colours)
+            SizedBox(
+              width: 66,
+              child: Center(
+                child: SizedBox(
+                  height: 34,
+                  width: 54,
+                  child: _MatrixCell(
+                    key: ValueKey('${size}_$colour'),
+                    value: cell(size, colour),
+                    onChanged: (value) => onCellChanged(size, colour, value),
+                  ),
+                ),
+              ),
+            ),
+          SizedBox(
+            width: 58,
+            child: Text('$subtotal',
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                    color: ShopColors.text,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Individual stock input cell inside the variant matrix.
+class _MatrixCell extends StatefulWidget {
+  const _MatrixCell({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_MatrixCell> createState() => _MatrixCellState();
+}
+
+class _MatrixCellState extends State<_MatrixCell> {
+  late final _controller = TextEditingController(text: '${widget.value}');
+
+  @override
+  void didUpdateWidget(_MatrixCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value) {
+      _controller.text = '${widget.value}';
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+        controller: _controller,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+        decoration: InputDecoration(
+          contentPadding: const EdgeInsets.symmetric(vertical: 4),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(6),
+            borderSide: BorderSide.none,
+          ),
+          filled: true,
+          fillColor: Colors.white,
+        ),
+        onChanged: (text) {
+          final parsed = int.tryParse(text.trim());
+          if (parsed != null && parsed >= 0) {
+            widget.onChanged(parsed);
+          }
+        },
+      );
 }
 
 /// Shared modern bottom sheet for choosing a photo source.

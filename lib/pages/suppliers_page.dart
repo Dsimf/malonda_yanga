@@ -29,10 +29,9 @@ class _SuppliersPageState extends State<SuppliersPage> {
   Future<void> _reload() async {
     if (_reloadInFlight) return;
     _reloadInFlight = true;
-    final future = ApiClient.suppliers();
-    setState(() => _suppliers = future);
     try {
-      await future;
+      final suppliers = await ApiClient.suppliers();
+      if (mounted) setState(() => _suppliers = Future.value(suppliers));
     } finally {
       if (mounted) _reloadInFlight = false;
     }

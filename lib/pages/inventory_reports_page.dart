@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/api_client.dart';
 import '../widgets/shop_ui.dart';
 
 const Color _kBg = Color(0xFFF7F9FD);
@@ -32,13 +33,143 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
   String _period = 'Month';
   bool _ledgerOpen = false;
   final Set<String> _openSubcategories = {'Men\'s T-Shirts'};
+  bool _isLoading = true;
+  String? _error;
 
   static const List<String> _periodLabels = ['Day', 'Week', 'Month', 'Year'];
 
+  Map<String, _PeriodSnapshot> _periodSnapshots = {};
+  List<_CategorySnapshot> _categories = [];
+
   _PeriodSnapshot get _snapshot {
     final s = _periodSnapshots[_period];
-    if (s == null) throw StateError('No snapshot for period $_period');
+    if (s == null) {
+      return _PeriodSnapshot(
+        label: _period,
+        range: 'Loading...',
+        startNote: '',
+        opening: 0,
+        sold: 0,
+        added: 0,
+        remaining: 0,
+        returns: 0,
+        damaged: 0,
+        promo: 0,
+      );
+    }
     return s;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    try {
+      final now = DateTime.now();
+      final startOfMonth = DateTime(now.year, now.month, 1);
+      final endOfMonth = DateTime(now.year, now.month + 1, 0);
+
+      final report = await ApiClient.reports(start: startOfMonth, end: endOfMonth);
+      final products = await ApiClient.products();
+
+      final totalStock = products.fold<int>(
+        0, (sum, p) => sum + ((p['quantity'] as num?)?.toInt() ?? 0));
+      final totalSold = (report['sale_count'] as num?)?.toInt() ?? 0;
+
+      _periodSnapshots = {
+        'Day': _PeriodSnapshot(
+          label: 'Today, ${_formatDate(now)}',
+          range: _formatDate(now),
+          startNote: 'At day start',
+          opening: totalStock,
+          sold: totalSold,
+          added: 0,
+          remaining: totalStock - totalSold,
+          returns: 0,
+          damaged: 0,
+          promo: 0,
+        ),
+        'Week': _PeriodSnapshot(
+          label: 'Week of ${_formatDate(now.subtract(const Duration(days: 6)))}–${_formatDate(now)}',
+          range: '${_formatDate(now.subtract(const Duration(days: 6)))} – ${_formatDate(now)}',
+          startNote: 'At week start',
+          opening: totalStock,
+          sold: totalSold,
+          added: 0,
+          remaining: totalStock - totalSold,
+          returns: 0,
+          damaged: 0,
+          promo: 0,
+        ),
+        'Month': _PeriodSnapshot(
+          label: '${_monthName(now.month)} ${now.year}',
+          range: '${_formatDate(startOfMonth)} – ${_formatDate(endOfMonth)}',
+          startNote: 'At ${_monthName(now.month)} 1 balance',
+          opening: totalStock,
+          sold: totalSold,
+          added: 0,
+          remaining: totalStock - totalSold,
+          returns: 0,
+          damaged: 0,
+          promo: 0,
+        ),
+        'Year': _PeriodSnapshot(
+          label: 'Year ${now.year}',
+          range: 'Jan 1 – Dec 31, ${now.year}',
+          startNote: 'At year start',
+          opening: totalStock,
+          sold: totalSold,
+          added: 0,
+          remaining: totalStock - totalSold,
+          returns: 0,
+          damaged: 0,
+          promo: 0,
+        ),
+      };
+
+      final topProducts = (report['top_products'] as List? ?? [])
+          .cast<Map<String, dynamic>>();
+
+      _categories = topProducts.map((p) {
+        final name = (p['name'] as String? ?? 'Unknown').toString();
+        final category = (p['category'] as String? ?? '').toString();
+        final subCategory = (p['sub_category'] as String? ?? '').toString();
+        final stock = (p['stock'] as num?)?.toInt() ?? 0;
+        final quantitySold = (p['quantity'] as num?)?.toInt() ?? 0;
+        return _CategorySnapshot(
+          name: category.isNotEmpty ? category : name,
+          sku: subCategory.isNotEmpty ? subCategory : 'N/A',
+          open: stock + quantitySold,
+          sold: quantitySold,
+          bal: stock,
+          expanded: _openSubcategories.contains(name),
+          variations: [],
+        );
+      }).toList();
+
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  String _formatDate(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+  String _monthName(int m) {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return names[m - 1];
   }
 
   @override
@@ -59,7 +190,30 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
     );
   }
 
-  Widget _bodyContent() => ListView(
+  Widget _bodyContent() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.error_outline, size: 48, color: _kError),
+            const SizedBox(height: 12),
+            Text('$_error',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 14, color: _kError)),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: _loadData,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 108),
         children: [
           _buildPeriodSelector(),
@@ -71,8 +225,8 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
           _buildCategoryBreakdown(),
           const SizedBox(height: 16),
           _buildActionsFooter(),
-      ],
-    );
+        ]);
+  }
 
   // A card section matching the design's surface-container-lowest white cards.
   Widget _section(Widget child) => Container(
@@ -431,12 +585,15 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
               children: [
-                Text(value,
-                    style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: valueColor ?? _kText,
-                        letterSpacing: -.5)),
+                Expanded(
+                  child: Text(value,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: valueColor ?? _kText,
+                          letterSpacing: -.5)),
+                ),
                 const SizedBox(width: 4),
                 Text(unit,
                     style: const TextStyle(
@@ -711,6 +868,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
             ),
             const SizedBox(height: 6),
             Text(value,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                     fontSize: 15, fontWeight: FontWeight.w700, color: _kText)),
             const SizedBox(height: 2),
@@ -1027,11 +1185,14 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                       style: const TextStyle(
                           fontSize: 11, fontWeight: FontWeight.w700, color: _kPrimary)),
                   const Spacer(),
-                  Text('Open: ${cat.open} | Sold: −${cat.sold} | Bal: ${cat.bal}',
-                      style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: _kPrimary)),
+                  Expanded(
+                    child: Text('Open: ${cat.open} | Sold: −${cat.sold} | Bal: ${cat.bal}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: _kPrimary)),
+                  ),
                 ],
               ),
             ),
@@ -1236,57 +1397,6 @@ class _PeriodSnapshot {
       'Remaining ($remaining) = Opening ($opening) + Added (+$added) + Returns (+$returns) − Sold (−$sold) − Damaged/Adjusted (−$deductions)';
 }
 
-const Map<String, _PeriodSnapshot> _periodSnapshots = {
-  'Day': _PeriodSnapshot(
-    label: 'Today, Nov 30, 2026',
-    range: 'Nov 30, 2026',
-    startNote: 'At day start',
-    opening: 18,
-    sold: 4,
-    added: 2,
-    remaining: 16,
-    returns: 1,
-    damaged: 0,
-    promo: 0,
-  ),
-  'Week': _PeriodSnapshot(
-    label: 'Week of Nov 23–29, 2026',
-    range: 'Nov 23 – Nov 29, 2026',
-    startNote: 'At week start',
-    opening: 120,
-    sold: 28,
-    added: 10,
-    remaining: 102,
-    returns: 3,
-    damaged: 2,
-    promo: 1,
-  ),
-  'Month': _PeriodSnapshot(
-    label: 'November 2026',
-    range: 'Nov 1 – Nov 30, 2026',
-    startNote: 'At Nov 1 balance',
-    opening: 500,
-    sold: 115,
-    added: 40,
-    remaining: 425,
-    returns: 12,
-    damaged: 8,
-    promo: 4,
-  ),
-  'Year': _PeriodSnapshot(
-    label: 'Year 2026',
-    range: 'Jan 1 – Dec 31, 2026',
-    startNote: 'At year start',
-    opening: 5200,
-    sold: 980,
-    added: 410,
-    remaining: 4630,
-    returns: 45,
-    damaged: 30,
-    promo: 15,
-  ),
-};
-
 /// One subcategory with its variations.
 class _CategorySnapshot {
   const _CategorySnapshot({
@@ -1307,47 +1417,6 @@ class _CategorySnapshot {
   final bool expanded;
   final List<_VariationSnapshot> variations;
 }
-
-const List<_CategorySnapshot> _categories = [
-  _CategorySnapshot(
-    name: "Men's T-Shirts",
-    sku: 'TSH-001',
-    open: 100,
-    sold: 35,
-    bal: 65,
-    expanded: true,
-    variations: [
-      _VariationSnapshot(name: 'Small / Black', open: 20, sold: 5, bal: 15),
-      _VariationSnapshot(
-          name: 'Medium / Black', open: 30, sold: 12, bal: 18,
-          badge: 'Top', badgeBg: _kSecondaryContainer, badgeText: _kOnSecondaryFixed),
-      _VariationSnapshot(name: 'Large / Black', open: 25, sold: 8, bal: 17),
-      _VariationSnapshot(name: 'Medium / White', open: 15, sold: 6, bal: 9),
-      _VariationSnapshot(
-          name: 'Large / White', open: 10, sold: 4, bal: 6,
-          bgColor: _kErrorContainer,
-          badge: 'Min 8', badgeBg: _kError, badgeText: Colors.white),
-    ],
-  ),
-  _CategorySnapshot(
-    name: "Women's Jeans",
-    sku: 'WJN-004',
-    open: 80,
-    sold: 25,
-    bal: 55,
-    expanded: false,
-    variations: [],
-  ),
-  _CategorySnapshot(
-    name: 'Hoodies',
-    sku: 'HOD-002',
-    open: 70,
-    sold: 20,
-    bal: 50,
-    expanded: false,
-    variations: [],
-  ),
-];
 
 /// One size/colour variation row.
 class _VariationSnapshot {
