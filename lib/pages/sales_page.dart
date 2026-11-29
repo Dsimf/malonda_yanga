@@ -23,6 +23,7 @@ class _SalesPageState extends State<SalesPage> {
   final Map<String, _CartLine> _cart = {};
   List<_SaleProduct> _products = [];
   String _paymentMethod = 'Cash';
+  String? _selectedCategory;
   String _saleType = 'Walk-in';
   String _discountType = 'percent'; // 'percent' or 'value'
   double _laybyDeposit = 0;
@@ -53,7 +54,8 @@ class _SalesPageState extends State<SalesPage> {
     if (query.isEmpty) return null;
     for (final product in _products) {
       if (product.name.toLowerCase().contains(query) ||
-          product.sku.toLowerCase().contains(query)) {
+          product.sku.toLowerCase().contains(query) ||
+          product.category.toLowerCase().contains(query)) {
         return product;
       }
     }
@@ -271,7 +273,30 @@ class _SalesPageState extends State<SalesPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 15),
+               const SizedBox(height: 8),
+               Row(
+                 children: [
+                   Expanded(
+                     child: DropdownButtonFormField<String>(
+                       initialValue: _selectedCategory,
+                       decoration: const InputDecoration(
+                         labelText: 'Category',
+                         border: OutlineInputBorder(),
+                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                       ),
+                       items: <String>[
+                         '',
+                         ..._products.map((p) => p.category).toSet().toList()..sort(),
+                       ].map((c) => DropdownMenuItem(
+                             value: c.isEmpty ? null : c,
+                             child: Text(c.isEmpty ? 'All categories' : c),
+                           )).toList(),
+                       onChanged: (v) => setState(() => _selectedCategory = v),
+                     ),
+                   ),
+                 ],
+               ),
+               const SizedBox(height: 15),
               if (!_loading && _errorMessage == null) _MatchedBanner(product: _matchedProduct),
               if (_loading)
                 const Center(child: CircularProgressIndicator())
@@ -285,13 +310,20 @@ class _SalesPageState extends State<SalesPage> {
                     ),
                   ],
                 )
-              else if (_searchController.text.trim().isNotEmpty)
-                ..._products
-                    .where((product) {
-                      final query = _searchController.text.trim().toLowerCase();
-                      return product.name.toLowerCase().contains(query) ||
-                          product.sku.toLowerCase().contains(query);
-                    })
+               else if (_searchController.text.trim().isNotEmpty ||
+                   (_selectedCategory != null && _selectedCategory!.isNotEmpty))
+                 ..._products
+                     .where((product) {
+                       final query = _searchController.text.trim().toLowerCase();
+                       final matchesSearch = query.isEmpty ||
+                           product.name.toLowerCase().contains(query) ||
+                           product.sku.toLowerCase().contains(query) ||
+                           product.category.toLowerCase().contains(query);
+                       final matchesCategory = _selectedCategory == null ||
+                           _selectedCategory!.isEmpty ||
+                           product.category == _selectedCategory;
+                       return matchesSearch && matchesCategory;
+                     })
                     .map(
                       (product) => ListTile(
                         leading: ClipRRect(
