@@ -715,7 +715,7 @@ class _ProductCard extends StatelessWidget {
                     const Expanded(
                       child: Row(
                         children: [
-                          Flexible(
+                          Expanded(
                             child: Text('Variant stock table',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
