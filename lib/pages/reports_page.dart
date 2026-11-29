@@ -10,7 +10,12 @@ import '../widgets/shop_ui.dart';
 import 'inventory_page.dart' show routeObserver;
 
 class ReportsPage extends StatefulWidget {
-  const ReportsPage({super.key});
+  const ReportsPage({super.key, this.embedded = false});
+
+  /// When true the page renders only its scrollable content (no header,
+  /// bottom navigation or mode switcher) so it can be hosted inside the
+  /// [ReportsHub] fluid switcher.
+  final bool embedded;
 
   /// Notify any mounted ReportsPage that report data may have changed.
   static void notifyRefresh() => _ReportsPageState.notifyRefresh();
@@ -282,18 +287,29 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: ShopColors.surface,
-    body: SafeArea(
-      child: Column(
-        children: [
-          _ReportsHeader(role: ApiClient.role),
-          Expanded(
-            child: ListView(
+  Widget build(BuildContext context) {
+    if (widget.embedded) return _buildBody();
+    return Scaffold(
+      backgroundColor: ShopColors.surface,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _ReportsHeader(role: ApiClient.role),
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+      bottomNavigationBar: _ReportsBottomNavigation(role: ApiClient.role),
+    );
+  }
+
+  Widget _buildBody() => ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
               children: [
-                const _ReportsModeSwitcher(),
-                const SizedBox(height: 10),
+                if (!widget.embedded) ...[
+                  const _ReportsModeSwitcher(),
+                  const SizedBox(height: 10),
+                ],
                 _PeriodSelector(
                   selected: _period,
                   onSelected: _selectPeriod,
@@ -380,12 +396,6 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
                   ),
                 ],
               ],
-            ),
-          ),
-        ],
-      ),
-    ),
-    bottomNavigationBar: _ReportsBottomNavigation(role: ApiClient.role),
   );
 }
 

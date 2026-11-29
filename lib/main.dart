@@ -7,11 +7,10 @@ import 'pages/home_page.dart';
 import 'pages/inventory_grouped_page.dart';
 import 'pages/inventory_page.dart' show routeObserver;
 import 'pages/inventory_report_page.dart';
-import 'pages/inventory_reports_page.dart';
 import 'pages/layby_page.dart';
 import 'pages/landing_page.dart';
 import 'pages/login_page.dart';
-import 'pages/reports_page.dart';
+import 'pages/reports_hub.dart';
 import 'pages/sale_success_page.dart';
 import 'pages/sales_page.dart';
 import 'pages/settings_page.dart';
@@ -147,7 +146,7 @@ textTheme: TextTheme(
         '/home': (_) => const HomePage(),
         '/inventory': (_) => const InventoryGroupedPage(),
         '/inventory/report': (_) => const InventoryReportPage(),
-        '/inventory/reports': (_) => const InventoryReportsPage(),
+        '/inventory/reports': (_) => const ReportsHub(initialMode: 1),
         '/inventory/variant': (context) => VariantStockPage(
           productId: ModalRoute.of(context)!.settings.arguments as String? ?? '',
         ),
@@ -155,7 +154,7 @@ textTheme: TextTheme(
         '/sales': (_) => const SalesPage(),
         '/laybys': (_) => const LaybyPage(),
         '/sale/success': (_) => const SaleSuccessPage(),
-        '/reports': (_) => const ReportsPage(),
+        '/reports': (_) => const ReportsHub(initialMode: 0),
         '/settings': (_) => const SettingsPage(),
         '/suppliers': (_) => const SuppliersPage(),
         '/expenses': (_) => const ExpensesPage(),

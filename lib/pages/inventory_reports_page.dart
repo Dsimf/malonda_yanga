@@ -28,7 +28,12 @@ String _money(num value) {
 /// recent stock movements, category allocation and product velocity, all
 /// derived from the products / categories / reports endpoints.
 class InventoryReportsPage extends StatefulWidget {
-  const InventoryReportsPage({super.key});
+  const InventoryReportsPage({super.key, this.embedded = false});
+
+  /// When true the page renders only its scrollable content (no header,
+  /// bottom navigation or mode switcher) so it can be hosted inside the
+  /// [ReportsHub] fluid switcher.
+  final bool embedded;
 
   @override
   State<InventoryReportsPage> createState() => _InventoryReportsPageState();
@@ -170,7 +175,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
   List<Map<String, dynamic>> get _recentMovements {
     final sales = _report?['sales'];
     if (sales is! List) return const [];
-    return sales.whereType<Map<String, dynamic>>().take(3).toList();
+    return sales.whereType<Map<String, dynamic>>().toList();
   }
 
   Future<void> _exportReport() async {
@@ -233,31 +238,35 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: ShopColors.surface,
-    body: SafeArea(
-      bottom: false,
-      child: Column(
-        children: [
-          const _InventoryReportsHeader(),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _errorMessage != null
-                ? _ErrorState(message: _errorMessage!, onRetry: _load)
-                : _buildContent(),
-          ),
-        ],
+  Widget build(BuildContext context) {
+    final content = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _errorMessage != null
+        ? _ErrorState(message: _errorMessage!, onRetry: _load)
+        : _buildContent();
+    if (widget.embedded) return content;
+    return Scaffold(
+      backgroundColor: ShopColors.surface,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            const _InventoryReportsHeader(),
+            Expanded(child: content),
+          ],
+        ),
       ),
-    ),
-    bottomNavigationBar: _ReportsBottomNavigation(role: ApiClient.role),
-  );
+      bottomNavigationBar: _ReportsBottomNavigation(role: ApiClient.role),
+    );
+  }
 
   Widget _buildContent() => ListView(
     padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
     children: [
-      const _SalesInventorySwitcher(),
-      const SizedBox(height: 14),
+      if (!widget.embedded) ...[
+        const _SalesInventorySwitcher(),
+        const SizedBox(height: 14),
+      ],
       _KpiGrid(state: this),
       const SizedBox(height: 14),
       _ValuationCard(state: this),
@@ -521,7 +530,7 @@ class _KpiGrid extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
-            childAspectRatio: 1.9,
+            childAspectRatio: 1.7,
             children: [
               _kpiTile('Active Subcategories', '${s._subcategoryCount}',
                   'Subcategories catalogued', ShopColors.text),
@@ -930,18 +939,25 @@ class _RestockCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: out ? ShopColors.red : const Color(0xFFFFDBCC),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  out ? 'Out of Stock' : 'Low Stock ($quantity left)',
-                  style: TextStyle(
-                    color: out ? Colors.white : ShopColors.orange,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: out ? ShopColors.red : const Color(0xFFFFDBCC),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      out ? 'Out of Stock' : 'Low Stock ($quantity left)',
+                      style: TextStyle(
+                        color: out ? Colors.white : ShopColors.orange,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1002,16 +1018,21 @@ class _RestockCard extends StatelessWidget {
       children: [
         Text(label.toUpperCase(),
             textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
                 color: ShopColors.muted,
                 fontSize: 8,
                 fontWeight: FontWeight.w700,
                 letterSpacing: .2)),
         const SizedBox(height: 2),
-        Text(value,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                color: color, fontSize: 12, fontWeight: FontWeight.w800)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(value,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: color, fontSize: 12, fontWeight: FontWeight.w800)),
+        ),
       ],
     ),
   );
@@ -1085,75 +1106,90 @@ class _MovementsCard extends StatelessWidget {
             ?.whereType<Map<String, dynamic>>()
             .toList() ??
         const <Map<String, dynamic>>[];
-    final first = items.isNotEmpty ? items.first : null;
-    final quantity =
-        first != null ? (first['quantity'] as num?)?.toInt() ?? 0 : 0;
-    final name = first?['product_name'] ?? 'Product';
     final soldAt = '${sale['sold_at'] ?? ''}'.replaceFirst('T', ' ');
     final time = soldAt.length >= 16 ? soldAt.substring(0, 16) : soldAt;
+    final isLayby = '${sale['sale_type'] ?? ''}'.toLowerCase() == 'layby';
+    final total = (sale['total'] as num?)?.toStringAsFixed(2) ?? '0';
+    String itemLine(Map<String, dynamic> item) {
+      final categoryName = '${item['category'] ?? ''}'.trim();
+      final subCategoryName = '${item['sub_category'] ?? ''}'.trim();
+      final categoryLine = subCategoryName.isEmpty
+          ? categoryName
+          : '$categoryName › $subCategoryName';
+      final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+      final name = '${item['product_name'] ?? ''}'.trim();
+      return [
+        if (categoryLine.isNotEmpty) categoryLine,
+        if (name.isNotEmpty) name,
+        'x$quantity',
+      ].join(' • ');
+    }
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: ShopColors.pale)),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 38,
-            height: 38,
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.only(right: 10),
             decoration: BoxDecoration(
-              color: ShopColors.paleBlue,
-              borderRadius: BorderRadius.circular(11),
+              color: ShopColors.orange.withValues(alpha: .1),
+              shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.shopping_cart_checkout_rounded,
-                color: ShopColors.primary, size: 20),
+            child: Icon(
+              isLayby
+                  ? Icons.shopping_bag_outlined
+                  : Icons.point_of_sale_outlined,
+              color: ShopColors.orange,
+              size: 20,
+            ),
           ),
-          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('$name',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: ShopColors.text,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800)),
-                    ),
-                    Text('-${quantity}u',
-                        style: const TextStyle(
-                            color: ShopColors.red,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800)),
-                  ],
-                ),
-                const SizedBox(height: 2),
                 Text(
-                  '${sale['payment_method'] ?? 'POS'} • $time',
-                  style: const TextStyle(color: ShopColors.muted, fontSize: 10),
-                ),
-                const SizedBox(height: 5),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: ShopColors.pale,
-                    borderRadius: BorderRadius.circular(6),
+                  '${sale['payment_method'] ?? 'Sale'} • '
+                  '${sale['sale_type'] ?? 'Walk-in'}',
+                  style: const TextStyle(
+                    color: ShopColors.text,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
                   ),
-                  child: Text(
-                    'Sale (${sale['payment_method'] ?? 'POS'})',
+                ),
+                if (time.isNotEmpty)
+                  Text(
+                    time,
                     style: const TextStyle(
-                        color: ShopColors.muted,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w600),
+                      color: ShopColors.muted,
+                      fontSize: 9,
+                    ),
                   ),
-                ),
+                for (final item in items)
+                  Text(
+                    itemLine(item),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: ShopColors.primaryContainer,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
               ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'K$total',
+            style: const TextStyle(
+              color: ShopColors.text,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
             ),
           ),
         ],
@@ -1673,13 +1709,19 @@ class _ExportBar extends StatelessWidget {
               child: FilledButton.icon(
                 onPressed: onExport,
                 icon: const Icon(Icons.download_rounded, size: 20),
-                label: const Text('Export Report (PDF / Excel / CSV)',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('Export Report (PDF / Excel / CSV)',
+                      maxLines: 1,
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                ),
                 style: FilledButton.styleFrom(
                   backgroundColor: ShopColors.primary,
                   foregroundColor: Colors.white,
                   elevation: 3,
                   shadowColor: ShopColors.primary.withValues(alpha: .25),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13)),
                 ),

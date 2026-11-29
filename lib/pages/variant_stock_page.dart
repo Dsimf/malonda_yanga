@@ -1485,15 +1485,15 @@ class _MovementHistory extends StatelessWidget {
                     fontSize: 15,
                     fontWeight: FontWeight.w800)),
           ),
-          TextButton(
-            onPressed: () {},
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: ShopColors.pale,
+              borderRadius: BorderRadius.circular(20),
             ),
-            child: const Text('View All Log',
-                style: TextStyle(
-                    color: ShopColors.primaryContainer,
+            child: Text('${movements.length} Logs',
+                style: const TextStyle(
+                    color: ShopColors.muted,
                     fontSize: 11,
                     fontWeight: FontWeight.w700)),
           ),
@@ -1567,20 +1567,25 @@ class _MovementHistory extends StatelessWidget {
     final variantId = (movement['variant_id'] as String? ?? '').toString();
 
     final isSale = type == 'sale';
+    final isPositive = delta >= 0;
     final color = isSale
         ? ShopColors.orange
-        : (delta >= 0 ? ShopColors.green : ShopColors.primaryContainer);
+        : (isPositive ? ShopColors.green : ShopColors.red);
     final icon = isSale
         ? Icons.point_of_sale_outlined
-        : (delta >= 0 ? Icons.local_shipping_outlined : Icons.tune_rounded);
-    final sign = delta >= 0 ? '+' : '';
+        : (type == 'restock' || type == 'intake'
+            ? Icons.local_shipping_outlined
+            : (isPositive ? Icons.tune_rounded : Icons.content_paste_off_rounded));
+    final sign = isPositive ? '+' : '';
 
     final title =
         isSale ? 'Sale' : (reason.isNotEmpty ? reason : _typeLabel(type));
     final variantLabel = _variantLabel(variantId);
+    // Detail line mirrors the Reports sales log: variant • actor • note.
     final detail = [
       if (variantLabel.isNotEmpty) variantLabel,
       if (actor.isNotEmpty) actor,
+      if (note.isNotEmpty) note,
     ].join(' • ');
 
     return Container(
@@ -1617,18 +1622,12 @@ class _MovementHistory extends StatelessWidget {
                           color: ShopColors.muted, fontSize: 9)),
                 if (detail.isNotEmpty)
                   Text(detail,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           color: ShopColors.primaryContainer,
                           fontSize: 10,
                           fontWeight: FontWeight.w600)),
-                if (note.isNotEmpty)
-                  Text(note,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: ShopColors.muted, fontSize: 9)),
               ],
             ),
           ),
