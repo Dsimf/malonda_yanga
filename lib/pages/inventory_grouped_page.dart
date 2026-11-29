@@ -561,18 +561,24 @@ class _ProductCard extends StatelessWidget {
                                       fontWeight: FontWeight.w800)),
                             ),
                             const SizedBox(width: 6),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text('K${_price.toStringAsFixed(2)}',
-                                    style: const TextStyle(
-                                        color: ShopColors.primaryContainer,
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800)),
-                                Text('Cost: K${_cost.toStringAsFixed(2)}',
-                                    style: const TextStyle(
-                                        color: ShopColors.muted, fontSize: 10)),
-                              ],
+                            Flexible(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text('K${_price.toStringAsFixed(2)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: ShopColors.primaryContainer,
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w800)),
+                                  Text('Cost: K${_cost.toStringAsFixed(2)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: ShopColors.muted, fontSize: 10)),
+                                ],
+                              ),
                             ),
                           ],
                         ),
