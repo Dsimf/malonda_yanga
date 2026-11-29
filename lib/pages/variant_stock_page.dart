@@ -159,6 +159,138 @@ class _VariantStockPageState extends State<VariantStockPage> {
     }
   }
 
+  Future<void> _editVariant(Map<String, dynamic> variant) async {
+    final id = (variant['id'] as String? ?? '').toString();
+    if (id.isEmpty) return;
+    final sizeCtrl =
+        TextEditingController(text: (variant['size'] as String? ?? '').toString());
+    final colourCtrl =
+        TextEditingController(text: (variant['color'] as String? ?? '').toString());
+    final stockCtrl = TextEditingController(text: '${_stockOf(variant)}');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Edit variant',
+            style: TextStyle(fontWeight: FontWeight.w800, color: ShopColors.text)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: sizeCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: shopInputDecoration('Size'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: colourCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: shopInputDecoration('Colour'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: stockCtrl,
+                keyboardType: TextInputType.number,
+                decoration: shopInputDecoration('Stock (pcs)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: ShopColors.primary),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    final size = sizeCtrl.text.trim();
+    final colour = colourCtrl.text.trim();
+    final stock = int.tryParse(stockCtrl.text.trim());
+    sizeCtrl.dispose();
+    colourCtrl.dispose();
+    stockCtrl.dispose();
+
+    if (confirmed != true || !mounted) return;
+    if (size.isEmpty || colour.isEmpty) {
+      showShopMessage(context, 'Enter both a size and a colour.');
+      return;
+    }
+    if (stock == null || stock < 0) {
+      showShopMessage(context, 'Enter a valid stock count of 0 or more.');
+      return;
+    }
+    try {
+      await ApiClient.adjustVariantStock(
+        widget.productId,
+        id,
+        {
+          'size': size,
+          'color': colour,
+          'stock': stock,
+          'reason': 'Variant details updated',
+          'actor': 'Owner',
+        },
+      );
+      if (!mounted) return;
+      await _load();
+      if (mounted) showShopMessage(context, 'Variant updated.');
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
+    }
+  }
+
+  Future<void> _deleteVariant(Map<String, dynamic> variant) async {
+    final id = (variant['id'] as String? ?? '').toString();
+    if (id.isEmpty) return;
+    final label =
+        'Size ${variant['size'] ?? ''} • ${variant['color'] ?? ''}'.trim();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Delete variant',
+            style: TextStyle(fontWeight: FontWeight.w800, color: ShopColors.text)),
+        content: Text(
+          'Delete $label? This removes the variant and its stock. '
+          'This action cannot be undone.',
+          style: const TextStyle(color: ShopColors.text),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: ShopColors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ApiClient.deleteProductVariant(widget.productId, id);
+      if (!mounted) return;
+      if (_selectedVariantId == id) _selectedVariantId = null;
+      await _load();
+      if (mounted) showShopMessage(context, 'Variant deleted.');
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final product = _product;
@@ -203,6 +335,8 @@ class _VariantStockPageState extends State<VariantStockPage> {
                           selectedId: _selectedVariantId,
                           stockOf: _stockOf,
                           onAdjust: _selectVariant,
+                          onEdit: _editVariant,
+                          onDelete: _deleteVariant,
                         ),
                         const SizedBox(height: 16),
                         _AdjustmentPanel(
@@ -560,11 +694,15 @@ class _VariantBreakdown extends StatelessWidget {
     required this.selectedId,
     required this.stockOf,
     required this.onAdjust,
+    required this.onEdit,
+    required this.onDelete,
   });
   final List<Map<String, dynamic>> variants;
   final String? selectedId;
   final int Function(Map<String, dynamic>) stockOf;
   final ValueChanged<String> onAdjust;
+  final ValueChanged<Map<String, dynamic>> onEdit;
+  final ValueChanged<Map<String, dynamic>> onDelete;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -672,22 +810,49 @@ class _VariantBreakdown extends StatelessWidget {
           Text('$stock pcs',
               style: const TextStyle(
                   color: ShopColors.text, fontSize: 14, fontWeight: FontWeight.w800)),
-          const SizedBox(width: 10),
-          Material(
-            color: selected ? ShopColors.primary : ShopColors.paleBlue,
-            borderRadius: BorderRadius.circular(8),
-            child: InkWell(
-              onTap: () => onAdjust(variant['id'] as String),
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Text('Adjust',
-                    style: TextStyle(
-                        color: selected ? Colors.white : ShopColors.primary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700)),
+          const SizedBox(width: 6),
+          PopupMenuButton<String>(
+            tooltip: 'Variant actions',
+            icon: Icon(Icons.more_vert_rounded,
+                color: selected ? ShopColors.primary : ShopColors.muted, size: 20),
+            onSelected: (value) {
+              final id = variant['id'] as String;
+              if (value == 'adjust') onAdjust(id);
+              if (value == 'edit') onEdit(variant);
+              if (value == 'delete') onDelete(variant);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem<String>(
+                value: 'adjust',
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, size: 18, color: ShopColors.primary),
+                    SizedBox(width: 8),
+                    Text('Adjust stock'),
+                  ],
+                ),
               ),
-            ),
+              PopupMenuItem<String>(
+                value: 'edit',
+                child: Row(
+                  children: [
+                    Icon(Icons.edit_rounded, size: 18, color: ShopColors.primary),
+                    SizedBox(width: 8),
+                    Text('Edit'),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'delete',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline_rounded, size: 18, color: ShopColors.red),
+                    SizedBox(width: 8),
+                    Text('Delete'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

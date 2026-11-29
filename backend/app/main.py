@@ -158,6 +158,8 @@ class VariantStockUpdate(BaseModel):
 
     stock: int | None = Field(default=None, ge=0)
     delta: int | None = Field(default=None)
+    size: str | None = Field(default=None, max_length=40)
+    color: str | None = Field(default=None, max_length=80)
     reason: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=240)
     actor: str = Field(default="", max_length=120)
@@ -1314,16 +1316,23 @@ async def adjust_variant_stock(
     if not variant_rows:
         raise HTTPException(status_code=404, detail="Variant not found.")
     current = int(variant_rows[0].get("stock") or 0)
+    variant_updates: dict[str, Any] = {}
+    if data.size is not None:
+        variant_updates["size"] = data.size
+    if data.color is not None:
+        variant_updates["color"] = data.color
+    new_stock: int | None = None
     if data.stock is not None:
         new_stock = data.stock
     elif data.delta is not None:
         new_stock = max(current + data.delta, 0)
-    else:
+    if not variant_updates and new_stock is None:
         raise HTTPException(
             status_code=422,
-            detail="Provide either a new stock count or a delta.",
+            detail="Provide a new stock count, a delta, or a size/colour change.",
         )
-    delta = new_stock - current
+    if new_stock is not None:
+        variant_updates["stock"] = new_stock
     rows = await _table(
         "PATCH",
         "product_variants",
@@ -1333,28 +1342,87 @@ async def adjust_variant_stock(
             "shop_id": f"eq.{shop['id']}",
             "select": "*",
         },
-        body={"stock": new_stock},
+        body=variant_updates,
     )
     if not rows:
         raise HTTPException(status_code=404, detail="Variant not found.")
-    await _sync_product_quantity(product_id, shop["id"], token)
-    await _table(
-        "POST",
-        "stock_movements",
+    if new_stock is not None:
+        delta = new_stock - current
+        await _sync_product_quantity(product_id, shop["id"], token)
+        await _table(
+            "POST",
+            "stock_movements",
+            token,
+            params={"select": "id"},
+            body={
+                "shop_id": shop["id"],
+                "product_id": product_id,
+                "variant_id": variant_id,
+                "movement_type": "adjustment",
+                "quantity_delta": delta,
+                "reason": data.reason,
+                "note": data.note,
+                "actor": data.actor or "Owner",
+            },
+        )
+    return rows[0]
+
+
+@app.delete("/products/{product_id}/variants/{variant_id}")
+async def delete_product_variant(
+    product_id: str,
+    variant_id: str,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+    _: None = Depends(require_owner),
+) -> dict[str, bool]:
+    """Deletes a single size/colour variant and re-syncs the product total."""
+    shop = await _owned_shop(user, token)
+    variant_rows = await _table(
+        "GET",
+        "product_variants",
         token,
-        params={"select": "id"},
-        body={
-            "shop_id": shop["id"],
-            "product_id": product_id,
-            "variant_id": variant_id,
-            "movement_type": "adjustment",
-            "quantity_delta": delta,
-            "reason": data.reason,
-            "note": data.note,
-            "actor": data.actor or "Owner",
+        params={
+            "select": "*",
+            "id": f"eq.{variant_id}",
+            "product_id": f"eq.{product_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "limit": "1",
         },
     )
-    return rows[0]
+    if not variant_rows:
+        raise HTTPException(status_code=404, detail="Variant not found.")
+    removed_stock = int(variant_rows[0].get("stock") or 0)
+    deleted = await _table(
+        "DELETE",
+        "product_variants",
+        token,
+        params={
+            "id": f"eq.{variant_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "id",
+        },
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Variant not found.")
+    if removed_stock != 0:
+        await _table(
+            "POST",
+            "stock_movements",
+            token,
+            params={"select": "id"},
+            body={
+                "shop_id": shop["id"],
+                "product_id": product_id,
+                "variant_id": variant_id,
+                "movement_type": "adjustment",
+                "quantity_delta": -removed_stock,
+                "reason": "Variant deleted",
+                "actor": "Owner",
+            },
+        )
+    await _sync_product_quantity(product_id, shop["id"], token)
+    return {"deleted": True}
 
 
 @app.get("/products/{product_id}/stock-movements")

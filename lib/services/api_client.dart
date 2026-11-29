@@ -171,6 +171,14 @@ class ApiClient {
         body: data,
       )) as Map<String, dynamic>;
 
+  /// Deletes a single size/colour variant from a product.
+  static Future<void> deleteProductVariant(
+    String productId,
+    String variantId,
+  ) async {
+    await _send('DELETE', '/products/$productId/variants/$variantId');
+  }
+
   /// Variant-aware stock movement history for one product.
   static Future<List<Map<String, dynamic>>> stockMovements(
     String productId,
