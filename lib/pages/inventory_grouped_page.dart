@@ -597,8 +597,11 @@ class _ProductCard extends StatelessWidget {
                                           fontWeight: FontWeight.w700)),
                                 ),
                               ),
-                            const SizedBox(width: 6),
+                            if (sku.isNotEmpty)
+                              const SizedBox(width: 6),
                             const Text('· Shared Barcode',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     color: ShopColors.muted, fontSize: 10)),
                           ],
