@@ -29,25 +29,21 @@ class _InventoryReportPageState extends State<InventoryReportPage> {
     if (_started) return;
     _started = true;
     final arguments = ModalRoute.of(context)?.settings.arguments;
-    // Two argument shapes are accepted: a bare product id (String), or the
-    // full product map sent from the inventory card. With the map we can
-    // render the whole report instantly, without waiting for the server
-    // (which on a cold Render instance can take a minute to wake up).
+    // Accept either a bare product id (String) or the full product map from
+    // the inventory card. The map is only used to resolve the product id —
+    // the report always loads real data from the API rather than rendering
+    // passed-in (potentially stale) route data as the source of truth.
     if (arguments is Map<String, dynamic> && arguments['id'] is String) {
       _productId = arguments['id'] as String;
-      _products = [arguments];
-      _loading = false;
-      _refreshInBackground();
-      _loadSalesHistory();
-    } else {
-      if (arguments is String && arguments.isNotEmpty) _productId = arguments;
-      // Defer the first load until after the build phase so we never call
-      // setState() from within didChangeDependencies (which caused a rebuild
-      // loop / freeze).
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _load();
-      });
+    } else if (arguments is String && arguments.isNotEmpty) {
+      _productId = arguments;
     }
+    // Defer the first load until after the build phase so we never call
+    // setState() from within didChangeDependencies (which caused a rebuild
+    // loop / freeze).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
   }
 
   Future<void> _loadSalesHistory() async {
@@ -71,52 +67,25 @@ class _InventoryReportPageState extends State<InventoryReportPage> {
     }
   }
 
-  void _refreshInBackground() {
-    // Best-effort refresh of an already-rendered report; failures are
-    // ignored because the page is showing the passed-in data. It must not
-    // touch _loading, and must never fire more than once per visit —
-    // overlapping refreshes re-trigger layout of the whole page and feel
-    // like a freeze while the (often cold) server responds.
-    if (_refreshInFlight) return;
-    _refreshInFlight = true;
-    _load(silent: true).whenComplete(() => _refreshInFlight = false);
-  }
-
-  bool _refreshInFlight = false;
-
-  Future<void> _load({bool silent = false}) async {
-    if (!silent) {
-      setState(() {
-        _loading = true;
-        _errorMessage = null;
-      });
-    }
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
     try {
       final products = await ApiClient.products();
       if (!mounted) return;
-      if (silent) {
-        final index = products.indexWhere((p) => p['id'] == _productId);
-        if (index >= 0) {
-          setState(() {
-            _products = [products[index]];
-          });
-        }
-        return;
-      }
       setState(() {
         _products = products;
         _loading = false;
       });
       _loadSalesHistory();
     } on ApiException catch (error) {
-      // A silent refresh must never blank out an already-rendered report.
-      if (silent) return;
-      if (mounted) {
-        setState(() {
-          _errorMessage = error.message;
-          _loading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = error.message;
+        _loading = false;
+      });
     }
   }
 
@@ -302,36 +271,20 @@ class _InventoryReportPageState extends State<InventoryReportPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Stock by Variant',
-                      style: TextStyle(
-                        color: ShopColors.text,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Stock by Variant',
+                          style: TextStyle(
+                            color: ShopColors.text,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: ShopColors.pale,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '1 variant',
-                      style: const TextStyle(
-                        color: ShopColors.muted,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(10),
@@ -1128,32 +1081,36 @@ class _HeroCard extends StatelessWidget {
                       letterSpacing: .5,
                     ),
                   ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        'K${price.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          color: ShopColors.primaryContainer,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Flexible(
-                        child: Text(
-                          '/ unit',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: ShopColors.muted,
-                            fontSize: 12,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'K${price.toStringAsFixed(2)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: ShopColors.primaryContainer,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
+                        const SizedBox(width: 4),
+                        const Flexible(
+                          child: Text(
+                            '/ unit',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: ShopColors.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),
