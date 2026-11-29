@@ -422,17 +422,21 @@ class _ProductCard extends StatelessWidget {
                         const SizedBox(height: 3),
                         Row(
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: ShopColors.pale,
-                                borderRadius: BorderRadius.circular(5),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: ShopColors.pale,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text('SKU: $sku',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: ShopColors.muted,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700)),
                               ),
-                              child: Text('SKU: $sku',
-                                  style: const TextStyle(
-                                      color: ShopColors.muted,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700)),
                             ),
                             const SizedBox(width: 6),
                             const Text('· Shared Barcode',
