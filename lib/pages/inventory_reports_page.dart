@@ -30,7 +30,7 @@ class InventoryReportsPage extends StatefulWidget {
 }
 
 class _InventoryReportsPageState extends State<InventoryReportsPage> {
-  String _period = 'Month';
+  String _period = 'Day';
   bool _ledgerOpen = false;
   final Set<String> _openSubcategories = {'Men\'s T-Shirts'};
   bool _isLoading = true;
@@ -66,13 +66,37 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
     _loadData();
   }
 
-  Future<void> _loadData() async {
+  Future<void> _loadData([String? period]) async {
+    final p = period ?? _period;
     try {
       final now = DateTime.now();
-      final startOfMonth = DateTime(now.year, now.month, 1);
-      final endOfMonth = DateTime(now.year, now.month + 1, 0);
+      DateTime start;
+      DateTime end;
 
-      final report = await ApiClient.reports(start: startOfMonth, end: endOfMonth);
+      switch (p) {
+        case 'Day':
+          start = DateTime(now.year, now.month, now.day);
+          end = now;
+          break;
+        case 'Week':
+          start = now.subtract(const Duration(days: 6));
+          start = DateTime(start.year, start.month, start.day);
+          end = now;
+          break;
+        case 'Month':
+          start = DateTime(now.year, now.month, 1);
+          end = DateTime(now.year, now.month + 1, 0);
+          break;
+        case 'Year':
+          start = DateTime(now.year, 1, 1);
+          end = DateTime(now.year, 12, 31);
+          break;
+        default:
+          start = DateTime(now.year, now.month, 1);
+          end = DateTime(now.year, now.month + 1, 0);
+      }
+
+      final report = await ApiClient.reports(start: start, end: end);
       final products = await ApiClient.products();
 
       final totalStock = products.fold<int>(
@@ -106,7 +130,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
         ),
         'Month': _PeriodSnapshot(
           label: '${_monthName(now.month)} ${now.year}',
-          range: '${_formatDate(startOfMonth)} – ${_formatDate(endOfMonth)}',
+          range: '${_formatDate(DateTime(now.year, now.month, 1))} – ${_formatDate(DateTime(now.year, now.month + 1, 0))}',
           startNote: 'At ${_monthName(now.month)} 1 balance',
           opening: totalStock,
           sold: totalSold,
@@ -133,20 +157,32 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
       final topProducts = (report['top_products'] as List? ?? [])
           .cast<Map<String, dynamic>>();
 
+      final skuByProductId = <String, String>{};
+      for (final product in products) {
+        final id = product['id'] as String?;
+        final sku = product['sku'] as String?;
+        if (id != null && sku != null && sku.isNotEmpty) {
+          skuByProductId[id] = sku;
+        }
+      }
+
       _categories = topProducts.map((p) {
         final name = (p['name'] as String? ?? 'Unknown').toString();
         final category = (p['category'] as String? ?? '').toString();
         final subCategory = (p['sub_category'] as String? ?? '').toString();
+        final productId = (p['product_id'] as String? ?? '').toString();
         final stock = (p['stock'] as num?)?.toInt() ?? 0;
         final quantitySold = (p['quantity'] as num?)?.toInt() ?? 0;
+        final sku = skuByProductId[productId] ?? subCategory;
         return _CategorySnapshot(
           name: category.isNotEmpty ? category : name,
-          sku: subCategory.isNotEmpty ? subCategory : 'N/A',
+          sku: sku.isNotEmpty ? sku : 'N/A',
           open: stock + quantitySold,
           sold: quantitySold,
           bal: stock,
           expanded: _openSubcategories.contains(name),
           variations: [],
+          updatedAt: now,
         );
       }).toList();
 
@@ -165,6 +201,9 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
 
   String _formatDate(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+  String _formatDateTime(DateTime d) =>
+      '${_formatDate(d)} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
   String _monthName(int m) {
     const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -382,7 +421,10 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                       child: _periodChip(
                         label,
                         selected: _period == label,
-                        onTap: () => setState(() => _period = label),
+                        onTap: () {
+                        _period = label;
+                        _loadData(label);
+                      },
                       ),
                     ),
                 ],
@@ -788,18 +830,34 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               crossAxisSpacing: 10,
               childAspectRatio: 2.6,
               children: [
-                _highlightCard(
-                    label: 'Top Category',
-                    value: 'Clothing',
-                    sub: '−80 units sold',
-                    icon: Icons.trending_down,
-                    subColor: _kError),
-                _highlightCard(
-                    label: 'Top Subcategory',
-                    value: "Men's T-Shirts",
-                    sub: '35 units sold',
-                    icon: Icons.stars,
-                    subColor: _kPrimary),
+                if (_categories.isNotEmpty) ...[
+                  _highlightCard(
+                      label: 'Top Category',
+                      value: _categories.first.name,
+                      sub: '−${_categories.first.sold} units sold · Updated ${_formatDateTime(_categories.first.updatedAt ?? DateTime.now())}',
+                      icon: Icons.trending_down,
+                      subColor: _kError),
+                  if (_categories.length > 1)
+                    _highlightCard(
+                        label: 'Top Subcategory',
+                        value: _categories[1].name,
+                        sub: '−${_categories[1].sold} units sold · SKU ${_categories[1].sku}',
+                        icon: Icons.stars,
+                        subColor: _kPrimary),
+                ] else ...[
+                  _highlightCard(
+                      label: 'Top Category',
+                      value: '—',
+                      sub: 'No data',
+                      icon: Icons.trending_down,
+                      subColor: _kError),
+                  _highlightCard(
+                      label: 'Top Subcategory',
+                      value: '—',
+                      sub: 'No data',
+                      icon: Icons.stars,
+                      subColor: _kPrimary),
+                ],
               ],
             ),
             const SizedBox(height: 12),
@@ -817,11 +875,14 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                           style: TextStyle(
                               fontSize: 11, color: _kOnSurfaceVariant)),
                       const Spacer(),
-                      const Text('Medium / Black (12 sold)',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: _kPrimary)),
+                      Expanded(
+                        child: Text('Medium / Black (12 sold)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: _kPrimary)),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -831,9 +892,12 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                           style: TextStyle(
                               fontSize: 11, color: _kOnSurfaceVariant)),
                       const Spacer(),
-                      const Text('Med/Blk (18) & Lrg/Blk (17)',
-                          style: TextStyle(
-                              fontSize: 11, color: _kText)),
+                      Expanded(
+                        child: Text('Med/Blk (18) & Lrg/Blk (17)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 11, color: _kText)),
+                      ),
                     ],
                   ),
                 ],
@@ -1411,7 +1475,7 @@ class _PeriodSnapshot {
 
 /// One subcategory with its variations.
 class _CategorySnapshot {
-  const _CategorySnapshot({
+  _CategorySnapshot({
     required this.name,
     required this.sku,
     required this.open,
@@ -1419,6 +1483,7 @@ class _CategorySnapshot {
     required this.bal,
     required this.expanded,
     required this.variations,
+    this.updatedAt,
   });
 
   final String name;
@@ -1428,6 +1493,7 @@ class _CategorySnapshot {
   final int bal;
   final bool expanded;
   final List<_VariationSnapshot> variations;
+  final DateTime? updatedAt;
 }
 
 /// One size/colour variation row.

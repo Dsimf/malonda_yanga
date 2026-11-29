@@ -79,95 +79,110 @@ Future<void> _showLowStockNotifications(BuildContext context) async {
   }
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _urgentStockKey = GlobalKey<_UrgentStockAlertsState>();
+
+  Future<void> _onRefresh() async {
+    _urgentStockKey.currentState?.refresh();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: ShopColors.surface,
     body: SafeArea(
-      child: Column(
-        children: [
-          const _HomeAppBar(),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
-              children: [
-                const _WelcomeBanner(),
-                const SizedBox(height: 14),
-                const _DashboardMetrics(),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 56,
-                  child: FilledButton.icon(
-                    onPressed: () => Navigator.pushNamed(context, '/sales'),
-                    icon: const Icon(Icons.point_of_sale_rounded, size: 22),
-                    label: const Text(
-                      'Start Sales / Cashier',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ShopColors.orange,
-                      foregroundColor: Colors.white,
-                      elevation: 3,
-                      shadowColor: ShopColors.orange.withValues(alpha: .28),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 15),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.notifications_active_outlined,
-                      color: Color(0xFFB63F00),
-                      size: 20,
-                    ),
-                    const SizedBox(width: 7),
-                    const Expanded(
-                      child: Text(
-                        'Urgent Stock Alerts',
+      child: RefreshIndicator(
+        onRefresh: _onRefresh,
+        child: Column(
+          children: [
+            const _HomeAppBar(),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
+                children: [
+                  const _WelcomeBanner(),
+                  const SizedBox(height: 14),
+                  const _DashboardMetrics(),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 56,
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.pushNamed(context, '/sales'),
+                      icon: const Icon(Icons.point_of_sale_rounded, size: 22),
+                      label: const Text(
+                        'Start Sales / Cashier',
                         style: TextStyle(
                           fontSize: 16,
-                          color: ShopColors.text,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                    ),
-                    TextButton(
-                      onPressed: () =>
-                          Navigator.pushNamed(context, '/inventory'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        foregroundColor: ShopColors.primary,
-                      ),
-                      child: const Text(
-                        'View Inventory',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ShopColors.orange,
+                        foregroundColor: Colors.white,
+                        elevation: 3,
+                        shadowColor: ShopColors.orange.withValues(alpha: .28),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15),
                         ),
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                _UrgentStockAlerts(
-                  onRestock: () => Navigator.pushNamed(context, '/product/new'),
-                ),
-                const SizedBox(height: 14),
-                _NewInventoryCard(
-                  onTap: () => Navigator.pushNamed(context, '/product/new'),
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 15),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.notifications_active_outlined,
+                        color: Color(0xFFB63F00),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 7),
+                      const Expanded(
+                        child: Text(
+                          'Urgent Stock Alerts',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: ShopColors.text,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            Navigator.pushNamed(context, '/inventory'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: ShopColors.primary,
+                        ),
+                        child: const Text(
+                          'View Inventory',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  _UrgentStockAlerts(
+                    key: _urgentStockKey,
+                    onRestock: () => Navigator.pushNamed(context, '/product/new'),
+                  ),
+                  const SizedBox(height: 14),
+                  _NewInventoryCard(
+                    onTap: () => Navigator.pushNamed(context, '/product/new'),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
     bottomNavigationBar: _HomeBottomNavigation(role: ApiClient.role),
@@ -265,7 +280,7 @@ class _DashboardMetricsState extends State<_DashboardMetrics> {
 }
 
 class _UrgentStockAlerts extends StatefulWidget {
-  const _UrgentStockAlerts({required this.onRestock});
+  const _UrgentStockAlerts({super.key, required this.onRestock});
 
   final VoidCallback onRestock;
 
@@ -280,6 +295,12 @@ class _UrgentStockAlertsState extends State<_UrgentStockAlerts> {
   void initState() {
     super.initState();
     _products = ApiClient.products();
+  }
+
+  void refresh() {
+    setState(() {
+      _products = ApiClient.products();
+    });
   }
 
   @override
@@ -297,7 +318,11 @@ class _UrgentStockAlertsState extends State<_UrgentStockAlerts> {
             return const LinearProgressIndicator();
           }
           final lowStock = snapshot.data!
-              .where((product) => (product['quantity'] as num) <= 5)
+              .where((product) {
+                final q = product['quantity'];
+                if (q == null) return false;
+                return (q as num) <= 5;
+              })
               .toList();
           if (lowStock.isEmpty) {
             return const Text(
