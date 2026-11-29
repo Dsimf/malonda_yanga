@@ -603,13 +603,15 @@ class _ProductCard extends StatelessWidget {
                                           fontWeight: FontWeight.w700)),
                                 ),
                               ),
-                            if (sku.isNotEmpty)
-                              const SizedBox(width: 6),
-                            const Text('· Shared Barcode',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: ShopColors.muted, fontSize: 10)),
+                             if (sku.isNotEmpty)
+                               const SizedBox(width: 6),
+                             Flexible(
+                               child: const Text('· Shared Barcode',
+                                   maxLines: 1,
+                                   overflow: TextOverflow.ellipsis,
+                                   style: TextStyle(
+                                       color: ShopColors.muted, fontSize: 10)),
+                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -672,11 +674,15 @@ class _ProductCard extends StatelessWidget {
                                 style: const TextStyle(
                                     color: ShopColors.muted, fontSize: 11)),
                           ),
-                          const Text('Preview Breakdown',
-                              style: TextStyle(
-                                  color: ShopColors.primaryContainer,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700)),
+                           Flexible(
+                             child: const Text('Preview Breakdown',
+                                 maxLines: 1,
+                                 overflow: TextOverflow.ellipsis,
+                                 style: TextStyle(
+                                     color: ShopColors.primaryContainer,
+                                     fontSize: 11,
+                                     fontWeight: FontWeight.w700)),
+                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
