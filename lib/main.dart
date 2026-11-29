@@ -7,6 +7,7 @@ import 'pages/home_page.dart';
 import 'pages/inventory_grouped_page.dart';
 import 'pages/inventory_page.dart' show routeObserver;
 import 'pages/inventory_report_page.dart';
+import 'pages/inventory_report_simple_page.dart';
 import 'pages/layby_page.dart';
 import 'pages/landing_page.dart';
 import 'pages/login_page.dart';
@@ -146,6 +147,7 @@ textTheme: TextTheme(
         '/home': (_) => const HomePage(),
         '/inventory': (_) => const InventoryGroupedPage(),
         '/inventory/report': (_) => const InventoryReportPage(),
+        '/inventory/report/simple': (_) => const InventoryReportSimplePage(),
         '/inventory/reports': (_) => const ReportsHub(initialMode: 1),
         '/inventory/variant': (context) => VariantStockPage(
           productId: ModalRoute.of(context)!.settings.arguments as String? ?? '',

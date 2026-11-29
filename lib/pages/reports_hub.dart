@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/api_client.dart';
 import '../widgets/shop_ui.dart';
-import 'inventory_reports_page.dart';
+import 'inventory_report_simple_page.dart';
 import 'reports_page.dart';
 
 /// Hosts the Sales and Inventory reports in a single route so switching
@@ -51,7 +51,7 @@ class _ReportsHubState extends State<ReportsHub> {
                 index: _mode,
                 children: const [
                   ReportsPage(embedded: true),
-                  InventoryReportsPage(embedded: true),
+                  InventoryReportSimplePage(embedded: true),
                 ],
               ),
             ),
