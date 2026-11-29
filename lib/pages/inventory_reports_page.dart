@@ -586,18 +586,26 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               textBaseline: TextBaseline.alphabetic,
               children: [
                 Expanded(
-                  child: Text(value,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: valueColor ?? _kText,
-                          letterSpacing: -.5)),
+                  child: RichText(
+                    overflow: TextOverflow.ellipsis,
+                    text: TextSpan(
+                      style: const TextStyle(fontSize: 13, color: _kOnSurfaceVariant),
+                      children: [
+                        TextSpan(
+                          text: value,
+                          style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              color: valueColor ?? _kText,
+                              letterSpacing: -.5,
+                              inherit: false),
+                        ),
+                        const TextSpan(text: ' '),
+                        TextSpan(text: unit),
+                      ],
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 4),
-                Text(unit,
-                    style: const TextStyle(
-                        fontSize: 13, color: _kOnSurfaceVariant)),
               ],
             ),
             const SizedBox(height: 2),
@@ -721,11 +729,15 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                 child: Text(label,
                     style: TextStyle(
                         fontSize: 12, color: _kText, height: 1.3))),
-            Text(value,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: valueColor ?? _kOnSurfaceVariant)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(value,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: valueColor ?? _kOnSurfaceVariant)),
+            ),
           ],
         ),
       );
