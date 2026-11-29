@@ -6,10 +6,11 @@ import 'inventory_reports_page.dart';
 import 'reports_page.dart';
 
 /// Hosts the Sales and Inventory reports in a single route so switching
-/// between them is a fluid in-place cross-fade instead of a full page push.
+/// between them is an instant, clean cut instead of a full page push.
 ///
-/// Both pages are kept mounted (via a [Stack]) so their scroll position and
-/// loaded data survive a switch, and only the content opacity animates.
+/// Both pages are kept mounted (via an [IndexedStack]) so their scroll
+/// position and loaded data survive a switch, but only the selected page is
+/// painted. This keeps the two reports fully separate with no visual overlap.
 class ReportsHub extends StatefulWidget {
   const ReportsHub({super.key, this.initialMode = 0});
 
@@ -20,40 +21,18 @@ class ReportsHub extends StatefulWidget {
   State<ReportsHub> createState() => _ReportsHubState();
 }
 
-class _ReportsHubState extends State<ReportsHub>
-    with SingleTickerProviderStateMixin {
+class _ReportsHubState extends State<ReportsHub> {
   late int _mode;
-  late final AnimationController _controller;
-  late final Animation<double> _salesOpacity;
-  late final Animation<double> _inventoryOpacity;
 
   @override
   void initState() {
     super.initState();
     _mode = widget.initialMode.clamp(0, 1);
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 260),
-      value: _mode == 0 ? 0 : 1,
-    );
-    _salesOpacity = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-    );
-    _inventoryOpacity = Tween<double>(begin: 1, end: 0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
   }
 
   void _select(int mode) {
     if (mode == _mode) return;
     setState(() => _mode = mode);
-    _controller.animateTo(mode == 0 ? 0 : 1);
   }
 
   @override
@@ -68,26 +47,11 @@ class _ReportsHubState extends State<ReportsHub>
             _HubHeader(mode: _mode),
             _ModeSwitcher(mode: _mode, onSelect: _select),
             Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: FadeTransition(
-                      opacity: _salesOpacity,
-                      child: IgnorePointer(
-                        ignoring: _mode != 0,
-                        child: const ReportsPage(embedded: true),
-                      ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: FadeTransition(
-                      opacity: _inventoryOpacity,
-                      child: IgnorePointer(
-                        ignoring: _mode != 1,
-                        child: const InventoryReportsPage(embedded: true),
-                      ),
-                    ),
-                  ),
+              child: IndexedStack(
+                index: _mode,
+                children: const [
+                  ReportsPage(embedded: true),
+                  InventoryReportsPage(embedded: true),
                 ],
               ),
             ),

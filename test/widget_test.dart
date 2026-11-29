@@ -10,8 +10,10 @@ import 'package:malonda_yanga/pages/login_page.dart' show LoginPage, loginPrefsD
 import 'package:malonda_yanga/pages/add_product_page.dart';
 import 'package:malonda_yanga/pages/inventory_page.dart';
 import 'package:malonda_yanga/pages/inventory_report_page.dart';
+import 'package:malonda_yanga/pages/inventory_reports_page.dart';
 import 'package:malonda_yanga/pages/layby_page.dart';
 import 'package:malonda_yanga/pages/reports_page.dart';
+import 'package:malonda_yanga/pages/reports_hub.dart';
 import 'package:malonda_yanga/pages/sale_success_page.dart';
 import 'package:malonda_yanga/pages/sales_page.dart';
 import 'package:malonda_yanga/pages/shop_registration_page.dart';
@@ -380,6 +382,33 @@ void main() {
     },
   );
 
+  testWidgets('reports hub switches cleanly between sales and inventory', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const MaterialApp(home: ReportsHub()));
+    await tester.pumpAndSettle();
+
+    // Both pages stay mounted (state preserved) but only one is active.
+    expect(find.byType(ReportsPage), findsOneWidget);
+    expect(find.byType(InventoryReportsPage, skipOffstage: false), findsOneWidget);
+    expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index, 0);
+
+    await tester.tap(find.text('Inventory Reports'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index, 1);
+
+    await tester.tap(find.text('Sales Reports'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index, 0);
+
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('registration location dropdown fits a narrow screen', (
     WidgetTester tester,
   ) async {
@@ -689,6 +718,8 @@ Future<http.Response> _mockApi(http.Request request) async {
                 )
                 .toList();
     }
+  } else if (path == '/categories') {
+    body = <Map<String, dynamic>>[];
   } else if (path == '/suppliers') {
     if (request.method == 'POST') {
       _lastSupplierRequest = request;
