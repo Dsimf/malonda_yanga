@@ -27,28 +27,73 @@ class _ColourOption {
 }
 
 const _defaultCategories = ['T-Shirts', 'Jackets & Hoodies', 'Jeans & Trousers', 'Shoes'];
-const _allSizes = ['S', 'M', 'L', 'XL', 'XXL'];
 
-const _defaultColours = <_ColourOption>[
-  _ColourOption('Black', 0xFF17191D),
-  _ColourOption('White', 0xFFE6E8EC),
-  _ColourOption('Blue', 0xFF194AA2),
-  _ColourOption('Orange', 0xFFFE6B00),
-  _ColourOption('Grey', 0xFF9BA0AE),
+/// Full size range offered by the shop (numeric + letter sizes).
+const _allSizes = [
+  '28', '30', '32', '34', '36', '38', '40', '42', '44', '46', '48', '50',
+  '52', '54', '56', '58', '60', '62', '64', '66', '68', '70', '72', '74',
+  '76', '78', '80', '82', '84', '86', '88', '90',
+  'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL',
 ];
+
+/// Full colour range offered by the shop.
+const _colourNames = [
+  'Black', 'White', 'Cobalt Blue', 'Crimson Red', 'Navy Blue',
+  'Charcoal Grey', 'Olive Green', 'Beige', 'Burgundy', 'Mustard Yellow',
+  'Pink', 'Purple', 'Teal', 'Orange', 'Brown',
+];
+
+int _argbForColour(String name) {
+  switch (name.toLowerCase()) {
+    case 'black':
+      return 0xFF17191D;
+    case 'white':
+      return 0xFFE6E8EC;
+    case 'cobalt blue':
+      return 0xFF194AA2;
+    case 'crimson red':
+      return 0xFFB3122E;
+    case 'navy blue':
+      return 0xFF1B2A4A;
+    case 'charcoal grey':
+      return 0xFF3A3F47;
+    case 'olive green':
+      return 0xFF6B7A3A;
+    case 'beige':
+      return 0xFFE3D5B8;
+    case 'burgundy':
+      return 0xFF6E1E2B;
+    case 'mustard yellow':
+      return 0xFFD9A400;
+    case 'pink':
+      return 0xFFE86AA6;
+    case 'purple':
+      return 0xFF6A3FB5;
+    case 'teal':
+      return 0xFF0F8A8A;
+    case 'orange':
+      return 0xFFFE6B00;
+    case 'brown':
+      return 0xFF6B4A2B;
+    default:
+      return 0xFF9BA0AE;
+  }
+}
 
 class _AddProductPageState extends State<AddProductPage> {
   final _nameController = TextEditingController();
-  final _costController = TextEditingController(text: '80.00');
-  final _priceController = TextEditingController(text: '120.00');
+  final _costController = TextEditingController();
+  final _priceController = TextEditingController();
   final _skuController = TextEditingController();
 
   String _category = 'T-Shirts';
   List<String> _categories = [..._defaultCategories];
   final List<String> _sizes = [..._allSizes];
-  final List<_ColourOption> _colours = [..._defaultColours];
-  final Set<String> _selectedSizes = {'S', 'M', 'L', 'XL', 'XXL'};
-  final Set<String> _selectedColours = {'Black', 'White', 'Blue'};
+  final List<_ColourOption> _colours = [
+    for (final name in _colourNames) _ColourOption(name, _argbForColour(name)),
+  ];
+  final Set<String> _selectedSizes = {};
+  final Set<String> _selectedColours = {};
 
   /// Matrix cell quantities keyed by `size|colour`.
   final Map<String, int> _stock = {};
@@ -326,8 +371,6 @@ class _AddProductPageState extends State<AddProductPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               children: [
-                const _ArrivalBanner(),
-                const SizedBox(height: 12),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -462,65 +505,6 @@ class _ProductAppBar extends StatelessWidget {
             onPressed: () => Navigator.pushNamed(context, '/settings'),
             icon: const Icon(Icons.person_outline_rounded, color: Colors.white, size: 19),
           ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _ArrivalBanner extends StatelessWidget {
-  const _ArrivalBanner();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-    decoration: BoxDecoration(
-      color: ShopColors.primary,
-      borderRadius: BorderRadius.circular(14),
-      boxShadow: const [
-        BoxShadow(color: Color(0x1A002E7B), blurRadius: 8, offset: Offset(0, 3)),
-      ],
-    ),
-    child: Row(
-      children: [
-        Container(
-          height: 42,
-          width: 42,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: .13),
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(Icons.inventory_2_outlined, color: Colors.white, size: 22),
-        ),
-        const SizedBox(width: 10),
-        const Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('New Stock Arrival',
-                  style: TextStyle(
-                      color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
-              SizedBox(height: 2),
-              Text('Lusaka Store Inventory • Shelf A3',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: ShopColors.paleBlue, fontSize: 11)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 6),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: const Color(0xFF005539),
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: const Text('ACTIVE',
-              style: TextStyle(
-                  color: Color(0xFF6FFBBE),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: .5)),
         ),
       ],
     ),

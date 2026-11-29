@@ -268,8 +268,8 @@ void main() {
     final sizeMaterial = tester.widget<Material>(
       find.descendant(of: sizeL, matching: find.byType(Material)).first,
     );
-    // L starts selected (primary); tapping it deselects to the pale background.
-    expect(sizeMaterial.color, ShopColors.pale);
+    // Nothing is pre-selected; tapping L selects it (primary background).
+    expect(sizeMaterial.color, ShopColors.primary);
 
     final colourOrange = find.byKey(const Key('colourPill-Orange'));
     await tester.ensureVisible(colourOrange);
@@ -296,23 +296,35 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byKey(const Key('addProductNameField')),
-      'Test Shirt',
-    );
-    await tester.enterText(
-      find.byKey(const Key('addProductCostPriceField')),
-      '12,50',
-    );
-    await tester.enterText(
-      find.byKey(const Key('addProductRetailPriceField')),
-      '19.99',
-    );
-    await tester.enterText(
-      find.byKey(const Key('addProductSkuField')),
-      'TEST-SHIRT-001',
-    );
-    await tester.tap(find.text('Save Product & Variants'));
+    final scrollable = find.byType(Scrollable).first;
+    Future<void> enterField(String key, String value) async {
+      final finder = find.byKey(Key(key));
+      await tester.scrollUntilVisible(finder, 120, scrollable: scrollable);
+      await tester.enterText(finder, value);
+    }
+
+    await enterField('addProductNameField', 'Test Shirt');
+    // No defaults: select two sizes and two colours before saving.
+    for (final key in ['sizePill-S', 'sizePill-M']) {
+      final pill = find.byKey(Key(key));
+      await tester.ensureVisible(pill);
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+    }
+    for (final key in ['colourPill-Black', 'colourPill-White']) {
+      final pill = find.byKey(Key(key));
+      await tester.ensureVisible(pill);
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+    }
+
+    await enterField('addProductCostPriceField', '12,50');
+    await enterField('addProductRetailPriceField', '19.99');
+    await enterField('addProductSkuField', 'TEST-SHIRT-001');
+
+    final saveButton = find.text('Save Product & Variants');
+    await tester.scrollUntilVisible(saveButton, 120, scrollable: scrollable);
+    await tester.tap(saveButton);
     await tester.pumpAndSettle();
 
     expect(find.text('Inventory'), findsOneWidget);
@@ -321,8 +333,8 @@ void main() {
     expect(request['sku'], 'TEST-SHIRT-001');
     expect(request['cost'], 12.5);
     expect(request['price'], 19.99);
-    // 5 default sizes × 3 default colours = 15 variant combinations.
-    expect((request['variants'] as List).length, 15);
+    // 2 selected sizes × 2 selected colours = 4 variant combinations.
+    expect((request['variants'] as List).length, 4);
   });
 
   testWidgets(
