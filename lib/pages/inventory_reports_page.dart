@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'inventory_page.dart' show routeObserver;
 import '../services/api_client.dart';
 import '../services/stock_alert_settings.dart';
 import '../widgets/shop_ui.dart';
@@ -30,7 +31,8 @@ class InventoryReportsPage extends StatefulWidget {
   State<InventoryReportsPage> createState() => _InventoryReportsPageState();
 }
 
-class _InventoryReportsPageState extends State<InventoryReportsPage> {
+class _InventoryReportsPageState extends State<InventoryReportsPage>
+    with RouteAware {
   String _period = 'Day';
   bool _ledgerOpen = false;
   final Set<String> _openSubcategories = {'Men\'s T-Shirts'};
@@ -68,6 +70,24 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
     super.initState();
     _loadData();
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    routeObserver.subscribe(this, ModalRoute.of(context)!);
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    super.dispose();
+  }
+
+  /// Re-fetch live stock/sales data whenever this page is revealed again
+  /// (e.g. after completing a sale) so the low/zero-stock callout and the
+  /// summary figures always reflect the current inventory.
+  @override
+  void didPopNext() => _loadData();
 
   Future<void> _loadData([String? period]) async {
     final p = period ?? _period;
@@ -110,19 +130,16 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
       final totalStock = products.fold<int>(
         0, (sum, p) => sum + ((p['quantity'] as num?)?.toInt() ?? 0));
       final totalSold = (report['sale_count'] as num?)?.toInt() ?? 0;
-      _lowStockCount = products
-          .where((p) {
-            final q = p['quantity'];
-            return q != null && (q as num) <= 5;
-          })
-          .length;
-      _lowStockProducts = products
-          .where((p) {
-            final q = p['quantity'];
-            return q != null && (q as num) <= 5;
-          })
-          .take(5)
-          .toList();
+      // Use the shop's configured low-stock threshold so this report stays
+      // in sync with the home-page alerts.
+      final threshold = stockAlertSettings.lowStockThreshold;
+      bool isLowStock(Map<String, dynamic> p) {
+        final q = p['quantity'];
+        return q != null && (q as num) <= threshold;
+      }
+
+      _lowStockCount = products.where(isLowStock).length;
+      _lowStockProducts = products.where(isLowStock).take(5).toList();
 
       _periodSnapshots = {
         'Day': _PeriodSnapshot(

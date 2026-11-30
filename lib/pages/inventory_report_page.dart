@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_client.dart';
+import '../services/stock_alert_settings.dart';
 import '../widgets/shop_ui.dart';
+
+// RouteAware refresh for the stock history section.
+import 'inventory_page.dart' show routeObserver;
 
 /// Per-product inventory summary shown when a product card is tapped.
 ///
@@ -13,7 +17,8 @@ class InventoryReportPage extends StatefulWidget {
   State<InventoryReportPage> createState() => _InventoryReportPageState();
 }
 
-class _InventoryReportPageState extends State<InventoryReportPage> {
+class _InventoryReportPageState extends State<InventoryReportPage>
+    with RouteAware {
   List<Map<String, dynamic>> _products = [];
   bool _loading = true;
   String? _errorMessage;
@@ -26,6 +31,8 @@ class _InventoryReportPageState extends State<InventoryReportPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Subscribe for RouteAware refreshes (didPopNext after a sale completes).
+    routeObserver.subscribe(this, ModalRoute.of(context)!);
     if (_started) return;
     _started = true;
     final arguments = ModalRoute.of(context)?.settings.arguments;
@@ -44,6 +51,18 @@ class _InventoryReportPageState extends State<InventoryReportPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _load();
     });
+  }
+
+  /// Refresh the live stock figures and stock history whenever this page is
+  /// revealed again (e.g. after completing a sale), so the stock status and
+  /// movement log are always up to date.
+  @override
+  void didPopNext() => _load();
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    super.dispose();
   }
 
   Future<void> _loadSalesHistory() async {
@@ -165,7 +184,10 @@ class _InventoryReportPageState extends State<InventoryReportPage> {
     final retailValue = price * stock;
     final projectedProfit = retailValue - costValue;
 
-    final low = stock > 0 && stock <= 5;
+    // Use the shop's configured low-stock threshold so this status chip
+    // stays consistent with the alerts elsewhere in the app.
+    final threshold = stockAlertSettings.lowStockThreshold;
+    final low = stock > 0 && stock <= threshold;
     final out = stock <= 0;
     final statusLabel = out ? 'Out of Stock' : (low ? 'Low Stock' : 'In Stock • Healthy');
     final statusColor = out
@@ -706,6 +728,13 @@ class _StockHistoryCardState extends State<_StockHistoryCard> {
                           ? 'Uncategorized'
                           : categoryName)
                     : '$categoryName › $subCategoryName';
+                // The size/colour variation that was sold, when recorded.
+                final sizeName = '${sale['size'] ?? ''}'.trim();
+                final colorName = '${sale['color'] ?? ''}'.trim();
+                final variationLine = [
+                  if (sizeName.isNotEmpty) 'Size: $sizeName',
+                  if (colorName.isNotEmpty) 'Colour: $colorName',
+                ].join(' • ');
                 return Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 4,
@@ -755,6 +784,17 @@ class _StockHistoryCardState extends State<_StockHistoryCard> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            if (variationLine.isNotEmpty)
+                              Text(
+                                variationLine,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: ShopColors.orange,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             Text(
                               sale['sold_at']?.toString().substring(0, 16) ?? '',
                               style: const TextStyle(

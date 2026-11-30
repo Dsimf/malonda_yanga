@@ -1763,7 +1763,10 @@ async def product_sales_history(
             "sale_items",
             token,
             params={
-                "select": "sale_id,product_id,quantity,unit_price,unit_cost",
+                "select": (
+                    "sale_id,product_id,variant_id,quantity,unit_price,unit_cost,"
+                    "size,color"
+                ),
                 "product_id": f"eq.{product_id}",
                 "sale_id": f"in.({','.join(sale_ids)})",
             },
@@ -1794,6 +1797,11 @@ async def product_sales_history(
                 "product_name": product_row.get("name") or "",
                 "category": product_row.get("category") or "",
                 "sub_category": product_row.get("sub_category") or "",
+                # Which size/colour variation was sold (empty for legacy
+                # single-variant products).
+                "variant_id": str(line.get("variant_id") or ""),
+                "size": line.get("size") or "",
+                "color": line.get("color") or "",
             }
         )
 

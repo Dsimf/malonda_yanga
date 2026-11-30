@@ -1664,22 +1664,31 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '${sale['payment_method'] ?? 'Sale'} • '
-                          '${sale['sale_type'] ?? 'Walk-in'}',
-                          style: const TextStyle(
-                            color: ShopColors.text,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          sale['sold_at']?.toString().substring(0, 16) ?? '',
-                          style: const TextStyle(
-                            color: ShopColors.muted,
-                            fontSize: 9,
-                          ),
-                        ),
+                     Text(
+                       '${sale['payment_method'] ?? 'Sale'} • '
+                       '${sale['sale_type'] ?? 'Walk-in'}',
+                       style: const TextStyle(
+                         color: ShopColors.text,
+                         fontSize: 11,
+                         fontWeight: FontWeight.w700,
+                       ),
+                     ),
+                     if ((sale['customer_name'] ?? '').toString().trim().isNotEmpty)
+                       Text(
+                         sale['customer_name'].toString(),
+                         style: const TextStyle(
+                           color: ShopColors.text,
+                           fontSize: 10,
+                           fontWeight: FontWeight.w600,
+                         ),
+                       ),
+                     Text(
+                       sale['sold_at']?.toString().substring(0, 16) ?? '',
+                       style: const TextStyle(
+                         color: ShopColors.muted,
+                         fontSize: 9,
+                       ),
+                     ),
                         // What was sold: category › sub category • name • qty.
                         for (final item in items)
                           Text(
@@ -3373,9 +3382,35 @@ Container(
   }
 
   Future<void> _pickReplacementProduct(_ReturnItemData returnItem) async {
-    // For simplicity, we'll use the existing product picker from sales page
-    // In a full implementation, you'd navigate to a product selection screen
-    showShopMessage(context, 'Product picker - to be implemented with product search');
+    try {
+      final products = await ApiClient.products();
+      if (!mounted) return;
+      final selected = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: const Text('Pick Replacement Product'),
+          children: [
+            for (final p in products)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialogContext, p),
+                child: Text('${p['name']} (${p['size'] ?? ''} • ${p['color'] ?? ''})'),
+              ),
+          ],
+        ),
+      );
+      if (selected == null) return;
+      final ex = _exchangeData[returnItem.saleItemId]!;
+      ex.replacementProductId = selected['id']?.toString();
+      ex.replacementVariantId = selected['variant_id']?.toString();
+      ex.replacementProductName = selected['name']?.toString();
+      ex.replacementSize = selected['size']?.toString();
+      ex.replacementColor = selected['color']?.toString();
+      ex.replacementUnitPrice = (selected['selling_price'] as num?)?.toDouble() ?? (selected['price'] as num?)?.toDouble() ?? 0;
+      ex.replacementQuantity = returnItem.returnQuantity;
+      setState(() {});
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
+    }
   }
 }
 
@@ -3526,10 +3561,10 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
               'changed_mind': 'Changed Mind',
               'other': 'Other',
             }[r] ?? r,
-            onChanged: (v) => {
-              if (v != null) widget.onChanged(data.copyWith(returnReason: v)),
-              if (v == 'other') _showReasonNoteDialog(data),
-            },
+                   onChanged: (v) {
+                     if (v != null) widget.onChanged(data.copyWith(returnReason: v));
+                     if (v == 'other') _showReasonNoteDialog(data);
+                   },
           ),
           if (data.returnReason == 'other' && data.returnReasonNote.isNotEmpty)
             Padding(
@@ -3552,10 +3587,10 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
                     'damaged': 'Damaged',
                     'return_to_supplier': 'Return to Supplier',
                   }[c] ?? c,
-                  onChanged: (v) => {
-                    if (v != null) widget.onChanged(data.copyWith(itemCondition: v)),
-                    _updateStockDestinationForCondition(data, v),
-                  },
+                   onChanged: (v) {
+                     if (v != null) widget.onChanged(data.copyWith(itemCondition: v));
+                     _updateStockDestinationForCondition(data, v);
+                   },
                 ),
               ),
               const SizedBox(width: 12),
@@ -3571,9 +3606,9 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
                     'damaged': 'Damaged Stock',
                     'supplier_return': 'Supplier Return',
                   }[d] ?? d,
-                  onChanged: (v) => {
-                    if (v != null) widget.onChanged(data.copyWith(stockDestination: v)),
-                  },
+                   onChanged: (v) {
+                     if (v != null) widget.onChanged(data.copyWith(stockDestination: v));
+                   },
                 ),
               ),
             ],
@@ -3649,11 +3684,12 @@ class _ExchangeItemCard extends StatelessWidget {
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: onPickProduct,
-                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
-                  label: const Text('Pick Product'),
-                ),
+                 TextButton.icon(
+                   onPressed: onPickProduct,
+                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8)),
+                   icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
+                   label: const Text('Pick Product'),
+                 ),
               ],
             ),
             if (exchangeData.replacementProductName != null) ...[

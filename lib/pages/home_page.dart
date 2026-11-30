@@ -219,13 +219,36 @@ class _DashboardMetrics extends StatefulWidget {
   State<_DashboardMetrics> createState() => _DashboardMetricsState();
 }
 
-class _DashboardMetricsState extends State<_DashboardMetrics> {
+class _DashboardMetricsState extends State<_DashboardMetrics> with RouteAware {
   late Future<Map<String, dynamic>> _dashboard;
 
   @override
   void initState() {
     super.initState();
     _dashboard = ApiClient.dashboard();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Re-fetch the dashboard figures (Low Stock / Out of Stock counts) when
+    // the home page is revealed again, e.g. after completing a sale, so the
+    // alert tiles always show live data instead of the numbers from when the
+    // widget was first built.
+    routeObserver.subscribe(this, ModalRoute.of(context)!);
+  }
+
+  @override
+  void didPopNext() {
+    setState(() {
+      _dashboard = ApiClient.dashboard();
+    });
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    super.dispose();
   }
 
   @override
