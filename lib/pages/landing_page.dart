@@ -20,29 +20,36 @@ class _LandingPageState extends State<LandingPage> {
 
   Future<void> _restoreSession() async {
     if (!await ApiClient.hasSavedSession()) return;
-    // Confirm the saved tokens still work. If both the access and refresh
-    // tokens are expired, drop the session so the user lands on the login
-    // screen instead of seeing 401/403 errors on every request.
+    // Restore from the stored session without blocking the UI on a network
+    // round-trip. The shop works offline, so trust the stored tokens and
+    // navigate now; validate tokens lazily in the background so the landing
+    // page never appears frozen while the server wakes up or the device is
+    // offline.
+    final role = await ApiClient.savedRole();
+    if (!mounted) return;
+    // Cashiers (employees) land on the till; owners land on the home dashboard.
+    if (role == 'employee') {
+      Navigator.of(context).pushReplacementNamed('/sales');
+    } else {
+      Navigator.of(context).pushReplacementNamed('/home');
+    }
+    _validateSession();
+  }
+
+  /// Confirms the stored tokens still work, signing out a dead session.
+  /// Runs in the background and never blocks the landing page.
+  Future<void> _validateSession() async {
     try {
       await ApiClient.me();
     } on ApiException catch (error) {
       if (error.statusCode == 401 ||
           error.statusCode == 403 ||
           error.statusCode == 400) {
-        // Covers both dead access tokens (401/403) and a failed refresh
-        // with an invalid refresh token, which now signs out internally.
+        // Dead access or refresh token: drop the session so stale tokens
+        // don't linger. Network failures (statusCode 0) are ignored — the
+        // server may just be temporarily unreachable.
         await ApiClient.logout();
-        return;
       }
-      // Network/server issues shouldn't block a quick restore; let the
-      // home page surface them like any other request would.
-    }
-    if (!mounted) return;
-    // Cashiers (employees) land on the till; owners land on the home dashboard.
-    if (ApiClient.isEmployee) {
-      Navigator.of(context).pushReplacementNamed('/sales');
-    } else {
-      Navigator.of(context).pushReplacementNamed('/home');
     }
   }
 

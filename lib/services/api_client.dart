@@ -63,6 +63,7 @@ class ApiClient {
     final user = response['user'];
     if (user is Map<String, dynamic>) {
       _role = user['role'] as String?;
+      if (!_testing) await _storage.write(key: 'role', value: _role);
     }
     return response;
   }
@@ -86,6 +87,20 @@ class ApiClient {
 
   static bool get isEmployee => _role == 'employee';
   static bool get isOwner => _role == 'owner';
+
+  /// Role restored from secure storage (set at login). Used to route a
+  // returning user without blocking the UI on a network round-trip.
+  static Future<String?> savedRole() async {
+    if (_role != null) return _role;
+    if (_testing) return null;
+    try {
+      return await _storage.read(key: 'role');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
 
   static void setRole(String? role) => _role = role;
 
@@ -486,6 +501,7 @@ class ApiClient {
     try {
       await _storage.delete(key: 'access_token');
       await _storage.delete(key: 'refresh_token');
+      await _storage.delete(key: 'role');
     } on MissingPluginException {
       return;
     } on PlatformException catch (error) {
