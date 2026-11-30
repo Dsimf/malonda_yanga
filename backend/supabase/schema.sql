@@ -887,7 +887,7 @@ create policy "Shop owners manage product variants" on public.product_variants
     where shops.id = product_variants.shop_id and shops.owner_id = auth.uid()
   ));
 
-drop policy if exists "Shop members read product variants" on public.product_variants;
+drop policy if exists "Shop members read product_variants" on public.product_variants;
 create policy "Shop members read product_variants" on public.product_variants
   for select to authenticated using (
     exists (
