@@ -71,6 +71,11 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
 
   Future<void> _loadData([String? period]) async {
     final p = period ?? _period;
+    if (!mounted) return;
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
       final now = DateTime.now();
       DateTime start;
@@ -430,12 +435,11 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               padding: const EdgeInsets.all(1),
               decoration: BoxDecoration(
                   color: _kPale, borderRadius: BorderRadius.circular(12)),
-child: Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.max,
                 children: [
                   for (final label in _periodLabels)
-                    FractionallySizedBox(
-                      widthFactor: 0.25,
+                    Expanded(
                       child: _periodChip(
                         label,
                         selected: _period == label,
@@ -511,8 +515,10 @@ child: Row(
             height: 38,
             alignment: Alignment.center,
             child: Text(label,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
                 style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                     color: selected ? Colors.white : _kOnSurfaceVariant)),
           ),
