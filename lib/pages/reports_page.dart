@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../services/api_client.dart';
 import '../widgets/shop_ui.dart';
+import '../widgets/shop_dialogs.dart';
 import 'inventory_page.dart' show routeObserver;
 
 class ReportsPage extends StatefulWidget {
@@ -1403,6 +1404,7 @@ class _SalesLogCard extends StatefulWidget {
 
 class _SalesLogCardState extends State<_SalesLogCard> {
   bool _deleting = false;
+  bool _openingReturn = false;
 
   Future<void> _deleteSale(Map<String, dynamic> sale) async {
     final confirmed = await showDialog<bool>(
@@ -1438,6 +1440,146 @@ class _SalesLogCardState extends State<_SalesLogCard> {
     } finally {
       if (mounted) setState(() => _deleting = false);
     }
+  }
+
+  Future<void> _openReturnWorkflow(Map<String, dynamic> sale) async {
+    // Only allow returns for completed sales (not layby with balance)
+    final paymentMethod = sale['payment_method'] as String?;
+    final laybyBalance = (sale['layby_balance'] as num?)?.toDouble() ?? 0;
+    if (paymentMethod == 'Layby' && laybyBalance > 0) {
+      showShopMessage(context, 'Cannot return items from an unpaid layby.');
+      return;
+    }
+    
+    setState(() => _openingReturn = true);
+    try {
+      final eligibility = await ApiClient.getReturnEligibility(sale['id'] as String);
+      if (!mounted) return;
+      
+      // Check if there are any eligible items
+      final items = (eligibility['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      final hasEligible = items.any((item) => (item['eligible_quantity'] as int? ?? 0) > 0);
+      
+      if (!hasEligible) {
+        showShopMessage(context, 'All items from this sale have already been returned.');
+        return;
+      }
+      
+      _showReturnDialog(sale, eligibility);
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _openingReturn = false);
+    }
+  }
+
+  void _showSaleDetails(Map<String, dynamic> sale) {
+    final items = (sale['items'] as List<dynamic>?)
+            ?.whereType<Map<String, dynamic>>()
+            .toList() ??
+        const <Map<String, dynamic>>[];
+    
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.receipt_long_rounded, color: ShopColors.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Sale Details',
+                      style: TextStyle(
+                          color: ShopColors.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800)),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  icon: const Icon(Icons.close_rounded, color: ShopColors.muted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _DetailRow(label: 'Reference', value: sale['id']?.toString() ?? ''),
+            _DetailRow(label: 'Date', value: sale['sold_at']?.toString().substring(0, 16) ?? ''),
+            _DetailRow(label: 'Payment', value: sale['payment_method'] ?? ''),
+            _DetailRow(label: 'Type', value: sale['sale_type'] ?? 'Walk-in'),
+            _DetailRow(label: 'Customer', value: sale['customer_name']?.isNotEmpty == true ? sale['customer_name'] : 'Walk-in Customer'),
+            if (sale['customer_phone']?.isNotEmpty == true)
+              _DetailRow(label: 'Phone', value: sale['customer_phone']),
+            _DetailRow(label: 'Total', value: 'K${(sale['total'] as num?)?.toStringAsFixed(2) ?? '0'}'),
+            const SizedBox(height: 12),
+            const Text('Items', style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetContext).size.height * 0.3),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, index) {
+                  final item = items[index];
+                  final categoryName = '${item['category'] ?? ''}'.trim();
+                  final subCategoryName = '${item['sub_category'] ?? ''}'.trim();
+                  final categoryLine = subCategoryName.isEmpty ? categoryName : '$categoryName › $subCategoryName';
+                  final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+                  final name = '${item['product_name'] ?? ''}'.trim();
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (categoryLine.isNotEmpty)
+                          Text(categoryLine, style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
+                        Text(name.isNotEmpty ? name : 'Unknown Product', style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w600)),
+                        Text('Qty: $quantity  •  Unit: K${(item['unit_price'] as num?)?.toStringAsFixed(2) ?? '0'}',
+                            style: const TextStyle(color: ShopColors.primaryContainer, fontSize: 10, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(sheetContext),
+                style: FilledButton.styleFrom(
+                  backgroundColor: ShopColors.primary,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                ),
+                child: const Text('Close'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showReturnDialog(Map<String, dynamic> sale, Map<String, dynamic> eligibility) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _ReturnWorkflowDialog(
+        sale: sale,
+        eligibility: eligibility,
+        onCompleted: widget.onDeleted,
+      ),
+    );
   }
 
   @override
@@ -1563,14 +1705,46 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                   ),
                   const SizedBox(width: 6),
                   IconButton(
+                    key: Key('viewSale${sale['id']}'),
+                    tooltip: 'View sale details',
+                    onPressed: _openingReturn ? null : () => _showSaleDetails(sale),
+                    icon: const Icon(
+                      Icons.visibility_rounded,
+                      color: ShopColors.primary,
+                      size: 19,
+                    ),
+                  ),
+                  IconButton(
+                    key: Key('returnSale${sale['id']}'),
+                    tooltip: 'Return / Exchange',
+                    onPressed: _openingReturn ? null : () => _openReturnWorkflow(sale),
+                    icon: _openingReturn
+                        ? const SizedBox(
+                            width: 19,
+                            height: 19,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.assignment_return_rounded,
+                            color: ShopColors.orange,
+                            size: 19,
+                          ),
+                  ),
+                  IconButton(
                     key: Key('deleteSale${sale['id']}'),
                     tooltip: 'Delete sale',
                     onPressed: _deleting ? null : () => _deleteSale(sale),
-                    icon: const Icon(
-                      Icons.delete_outline_rounded,
-                      color: ShopColors.red,
-                      size: 19,
-                    ),
+                    icon: _deleting
+                        ? const SizedBox(
+                            width: 19,
+                            height: 19,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.delete_outline_rounded,
+                            color: ShopColors.red,
+                            size: 19,
+                          ),
                   ),
                     ],
                   );
@@ -2638,6 +2812,1140 @@ class _InventoryStat extends StatelessWidget {
               fontWeight: FontWeight.w900,
             ),
           ),
+        ),
+      ],
+    ),
+  );
+}
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 80,
+          child: Text(
+            label,
+            style: const TextStyle(color: ShopColors.muted, fontSize: 11, fontWeight: FontWeight.w600),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(color: ShopColors.text, fontSize: 11, fontWeight: FontWeight.w700),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+// ============================================================================
+// Return / Exchange Workflow Dialog
+// ============================================================================
+
+class _ReturnWorkflowDialog extends StatefulWidget {
+  const _ReturnWorkflowDialog({
+    required this.sale,
+    required this.eligibility,
+    required this.onCompleted,
+  });
+
+  final Map<String, dynamic> sale;
+  final Map<String, dynamic> eligibility;
+  final VoidCallback onCompleted;
+
+  @override
+  State<_ReturnWorkflowDialog> createState() => _ReturnWorkflowDialogState();
+}
+
+class _ReturnWorkflowDialogState extends State<_ReturnWorkflowDialog> {
+  int _step = 1;
+  bool _processing = false;
+  
+  // Step 1: Item selection
+  final Map<String, _ReturnItemData> _itemData = {};
+  String _returnType = 'refund'; // refund, exchange, store_credit
+  
+  // Step 2: Resolution details
+  String _refundPaymentMethod = 'Cash';
+  String _refundReference = '';
+  
+  // Step 2: Exchange details
+  final Map<String, _ExchangeItemData> _exchangeData = {};
+  
+  @override
+  void initState() {
+    super.initState();
+    final items = (widget.eligibility['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    for (final item in items) {
+      final eligibleQty = item['eligible_quantity'] as int? ?? 0;
+      if (eligibleQty > 0) {
+        _itemData[item['sale_item_id'] as String] = _ReturnItemData(
+          saleItemId: item['sale_item_id'] as String,
+          productName: item['product_name'] as String? ?? '',
+          category: item['category'] as String? ?? '',
+          subCategory: item['sub_category'] as String? ?? '',
+          size: item['size'] as String? ?? '',
+          color: item['color'] as String? ?? '',
+          originalQuantity: item['original_quantity'] as int? ?? 0,
+          previouslyReturned: item['previously_returned'] as int? ?? 0,
+          eligibleQuantity: eligibleQty,
+          unitPrice: (item['unit_price'] as num?)?.toDouble() ?? 0,
+          returnQuantity: 0,
+          returnReason: 'wrong_size',
+          returnReasonNote: '',
+          itemCondition: 'good',
+          stockDestination: 'available',
+        );
+        _exchangeData[item['sale_item_id'] as String] = _ExchangeItemData();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        16, 14, 16, MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(_step == 1 ? Icons.assignment_return_rounded : _step == 2 ? Icons.payment_rounded : Icons.check_circle_rounded,
+                  color: ShopColors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _step == 1 ? 'Select Items to Return' : _step == 2 ? 'Resolution Details' : 'Confirm Return',
+                  style: const TextStyle(
+                      color: ShopColors.text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800)),
+              ),
+              IconButton(
+                onPressed: _processing ? null : () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded, color: ShopColors.muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Progress indicator
+          Row(
+            children: [
+              _StepIndicator(number: 1, label: 'Items', active: _step >= 1),
+              _StepConnector(active: _step >= 2),
+              _StepIndicator(number: 2, label: 'Resolution', active: _step >= 2),
+              _StepConnector(active: _step >= 3),
+              _StepIndicator(number: 3, label: 'Confirm', active: _step >= 3),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (_step == 1) _buildItemSelectionStep(),
+          if (_step == 2) _buildResolutionStep(),
+          if (_step == 3) _buildConfirmationStep(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItemSelectionStep() {
+    final items = _itemData.values.toList();
+    final hasSelection = items.any((item) => item.returnQuantity > 0);
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSaleHeader(),
+        const SizedBox(height: 12),
+        const Text(
+          'Items to Return',
+          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.4),
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, index) => _ReturnItemCard(
+              data: items[index],
+              onChanged: (updated) => setState(() => _itemData[updated.saleItemId] = updated),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: hasSelection && !_processing ? _goToStep2 : null,
+            style: FilledButton.styleFrom(
+              backgroundColor: ShopColors.primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+            ),
+            child: const Text('Continue to Resolution'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSaleHeader() {
+    final sale = widget.sale;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ShopColors.paleBlue,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded, color: ShopColors.primary, size: 18),
+              const SizedBox(width: 8),
+              Text('Sale ${sale['id']}', style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+              const Spacer(),
+              Text(sale['sold_at']?.toString().substring(0, 16) ?? '', style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: _SaleInfoItem(label: 'Customer', value: sale['customer_name']?.isNotEmpty == true ? sale['customer_name'] : 'Walk-in Customer')),
+              Expanded(child: _SaleInfoItem(label: 'Payment', value: sale['payment_method'] ?? '')),
+            ],
+          ),
+          if (sale['customer_phone']?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: _SaleInfoItem(label: 'Phone', value: sale['customer_phone']),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResolutionStep() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Select Resolution Type',
+          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        _ResolutionOption(
+          value: 'refund',
+          groupValue: _returnType,
+          icon: Icons.money_off_rounded,
+          title: 'Refund',
+          subtitle: 'Return money to customer',
+          onChanged: (v) => setState(() => _returnType = v!),
+        ),
+        _ResolutionOption(
+          value: 'exchange',
+          groupValue: _returnType,
+          icon: Icons.swap_horiz_rounded,
+          title: 'Exchange',
+          subtitle: 'Swap for different item(s)',
+          onChanged: (v) => setState(() => _returnType = v!),
+        ),
+        _ResolutionOption(
+          value: 'store_credit',
+          groupValue: _returnType,
+          icon: Icons.credit_card_rounded,
+          title: 'Store Credit',
+          subtitle: 'Issue credit for future purchase',
+          onChanged: (v) => setState(() => _returnType = v!),
+        ),
+        const SizedBox(height: 16),
+        if (_returnType == 'refund') _buildRefundDetails(),
+        if (_returnType == 'exchange') _buildExchangeDetails(),
+        if (_returnType == 'store_credit') _buildStoreCreditDetails(),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _processing ? null : () => setState(() => _step = 1),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ShopColors.primary,
+                  side: const BorderSide(color: ShopColors.primary),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                ),
+                child: const Text('Back'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                onPressed: _canProceedToConfirm() && !_processing ? _goToStep3 : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: ShopColors.primary,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                ),
+                child: const Text('Continue to Confirm'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRefundDetails() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Refund Details',
+          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        ShopDropdown<String>(
+          value: _refundPaymentMethod,
+          label: 'Payment Method',
+          icon: Icons.payments_rounded,
+          options: const ['Cash', 'Airtel Money', 'MTN MoMo', 'Bank Transfer'],
+          display: (m) => m,
+          onChanged: (v) => setState(() => _refundPaymentMethod = v ?? 'Cash'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          decoration: const InputDecoration(
+            labelText: 'Payment Reference (optional)',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.receipt_rounded),
+          ),
+          onChanged: (v) => _refundReference = v,
+        ),
+        const SizedBox(height: 8),
+        _RefundSummary(items: _itemData.values.where((i) => i.returnQuantity > 0).toList()),
+      ],
+    );
+  }
+
+  Widget _buildExchangeDetails() {
+    final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Exchange Items',
+          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        ...selectedItems.map((item) => _ExchangeItemCard(
+          returnItem: item,
+          exchangeData: _exchangeData[item.saleItemId]!,
+          onPickProduct: () => _pickReplacementProduct(item),
+        )),
+        const SizedBox(height: 12),
+        _ExchangeSummary(items: selectedItems, exchangeData: _exchangeData),
+      ],
+    );
+  }
+
+  Widget _buildStoreCreditDetails() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Store Credit Details',
+          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: ShopColors.greenPale,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Store credit will be issued to the customer for future purchases.',
+                      style: TextStyle(color: ShopColors.green, fontSize: 11)),
+                  const SizedBox(height: 8),
+                  _RefundSummary(items: _itemData.values.where((i) => i.returnQuantity > 0).toList()),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildConfirmationStep() {
+    final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
+    double totalRefund = 0;
+    double totalExchange = 0;
+    double totalStoreCredit = 0;
+    
+    for (final item in selectedItems) {
+      final lineTotal = item.unitPrice * item.returnQuantity;
+      if (_returnType == 'refund') totalRefund += lineTotal;
+      else if (_returnType == 'exchange') totalExchange += lineTotal;
+      else if (_returnType == 'store_credit') totalStoreCredit += lineTotal;
+    }
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Confirm Return',
+          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: ShopColors.pale,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SaleInfoItem(label: 'Sale', value: widget.sale['id']?.toString() ?? ''),
+              _SaleInfoItem(label: 'Customer', value: widget.sale['customer_name']?.isNotEmpty == true ? widget.sale['customer_name'] : 'Walk-in Customer'),
+              _SaleInfoItem(label: 'Type', value: _returnType.toUpperCase()),
+              if (_returnType == 'refund') _SaleInfoItem(label: 'Payment Method', value: _refundPaymentMethod),
+              const Divider(height: 16),
+              for (final item in selectedItems)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text('${item.productName} (${item.size} • ${item.color}) x${item.returnQuantity}', style: const TextStyle(fontSize: 11))),
+                      Text('K${(item.unitPrice * item.returnQuantity).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+              const Divider(height: 16),
+              Row(
+                children: [
+                  const Expanded(child: Text('Total', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                  Text(
+                    _returnType == 'refund' ? 'K${totalRefund.toStringAsFixed(2)}' :
+                    _returnType == 'exchange' ? 'K${totalExchange.toStringAsFixed(2)}' :
+                    'K${totalStoreCredit.toStringAsFixed(2)}',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: ShopColors.primary),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _processing ? null : () => setState(() => _step = 2),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ShopColors.primary,
+                  side: const BorderSide(color: ShopColors.primary),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                ),
+                child: const Text('Back'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                onPressed: !_processing ? _processReturn : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: ShopColors.green,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                ),
+                child: _processing
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Text('Process Return'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  bool _canProceedToConfirm() {
+    final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
+    if (selectedItems.isEmpty) return false;
+    if (_returnType == 'exchange') {
+      // Check all exchange items have replacement products
+      for (final item in selectedItems) {
+        final exch = _exchangeData[item.saleItemId];
+        if (exch?.replacementProductId == null) return false;
+      }
+    }
+    return true;
+  }
+
+  void _goToStep2() => setState(() => _step = 2);
+  void _goToStep3() => setState(() => _step = 3);
+
+  Future<void> _processReturn() async {
+    setState(() => _processing = true);
+    try {
+      final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
+      final returnItems = selectedItems.map((item) => {
+        'original_sale_item_id': item.saleItemId,
+        'return_quantity': item.returnQuantity,
+        'return_reason': item.returnReason,
+        'return_reason_note': item.returnReasonNote,
+        'item_condition': item.itemCondition,
+        'stock_destination': item.stockDestination,
+      }).toList();
+
+      final returnData = {
+        'original_sale_id': widget.sale['id'],
+        'return_type': _returnType,
+        'items': returnItems,
+        'customer_name': widget.sale['customer_name'] ?? '',
+        'customer_phone': widget.sale['customer_phone'] ?? '',
+        'notes': '',
+      };
+
+      final result = await ApiClient.createReturn(returnData);
+      if (!mounted) return;
+
+      // If refund, process the refund payment
+      if (_returnType == 'refund') {
+        final returnId = result['return_id'] as String;
+        await ApiClient.processRefund(returnId, {
+          'return_id': returnId,
+          'amount': result['total_refund_amount'],
+          'payment_method': _refundPaymentMethod,
+          'payment_reference': _refundReference,
+        });
+      }
+      // If exchange, process exchanges
+      else if (_returnType == 'exchange') {
+        final returnId = result['return_id'] as String;
+        for (final item in selectedItems) {
+          final exch = _exchangeData[item.saleItemId]!;
+          if (exch.replacementProductId != null) {
+            await ApiClient.processExchange(returnId, {
+              'return_id': returnId,
+              'return_item_id': item.saleItemId,
+              'replacement_product_id': exch.replacementProductId!,
+              'replacement_variant_id': exch.replacementVariantId,
+              'replacement_quantity': exch.replacementQuantity,
+              'replacement_unit_price': exch.replacementUnitPrice,
+            });
+          }
+        }
+      }
+
+      // Complete the return (updates stock)
+      if (result['return_id'] != null) {
+        await ApiClient.completeReturn(result['return_id'] as String);
+      }
+
+      if (!mounted) return;
+      showShopMessage(context, 'Return processed successfully!');
+      Navigator.pop(context);
+      widget.onCompleted();
+    } on ApiException catch (error) {
+      if (mounted) showShopMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _processing = false);
+    }
+  }
+
+  Future<void> _pickReplacementProduct(_ReturnItemData returnItem) async {
+    // For simplicity, we'll use the existing product picker from sales page
+    // In a full implementation, you'd navigate to a product selection screen
+    showShopMessage(context, 'Product picker - to be implemented with product search');
+  }
+}
+
+class _ReturnItemData {
+  _ReturnItemData({
+    required this.saleItemId,
+    required this.productName,
+    required this.category,
+    required this.subCategory,
+    required this.size,
+    required this.color,
+    required this.originalQuantity,
+    required this.previouslyReturned,
+    required this.eligibleQuantity,
+    required this.unitPrice,
+    required this.returnQuantity,
+    required this.returnReason,
+    required this.returnReasonNote,
+    required this.itemCondition,
+    required this.stockDestination,
+  });
+
+  final String saleItemId;
+  final String productName;
+  final String category;
+  final String subCategory;
+  final String size;
+  final String color;
+  final int originalQuantity;
+  final int previouslyReturned;
+  final int eligibleQuantity;
+  final double unitPrice;
+  int returnQuantity;
+  String returnReason;
+  String returnReasonNote;
+  String itemCondition;
+  String stockDestination;
+
+  _ReturnItemData copyWith({
+    int? returnQuantity,
+    String? returnReason,
+    String? returnReasonNote,
+    String? itemCondition,
+    String? stockDestination,
+  }) => _ReturnItemData(
+    saleItemId: saleItemId,
+    productName: productName,
+    category: category,
+    subCategory: subCategory,
+    size: size,
+    color: color,
+    originalQuantity: originalQuantity,
+    previouslyReturned: previouslyReturned,
+    eligibleQuantity: eligibleQuantity,
+    unitPrice: unitPrice,
+    returnQuantity: returnQuantity ?? this.returnQuantity,
+    returnReason: returnReason ?? this.returnReason,
+    returnReasonNote: returnReasonNote ?? this.returnReasonNote,
+    itemCondition: itemCondition ?? this.itemCondition,
+    stockDestination: stockDestination ?? this.stockDestination,
+  );
+}
+
+class _ExchangeItemData {
+  String? replacementProductId;
+  String? replacementVariantId;
+  String? replacementProductName;
+  String? replacementSize;
+  String? replacementColor;
+  int replacementQuantity = 1;
+  double replacementUnitPrice = 0;
+}
+
+class _ReturnItemCard extends StatefulWidget {
+  const _ReturnItemCard({
+    required this.data,
+    required this.onChanged,
+  });
+
+  final _ReturnItemData data;
+  final ValueChanged<_ReturnItemData> onChanged;
+
+  @override
+  State<_ReturnItemCard> createState() => _ReturnItemCardState();
+}
+
+class _ReturnItemCardState extends State<_ReturnItemCard> {
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.data;
+    final maxQty = data.eligibleQuantity;
+    
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(data.productName, style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+                    Text('${data.size} • ${data.color}', style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
+                    Text('Orig: ${data.originalQuantity}  |  Prev returned: ${data.previouslyReturned}  |  Eligible: $maxQty',
+                        style: const TextStyle(color: ShopColors.primaryContainer, fontSize: 9, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+              Text('K${data.unitPrice.toStringAsFixed(2)}', style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Return quantity
+          Row(
+            children: [
+              const Text('Return Qty: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+              _QuantitySelector(
+                value: data.returnQuantity,
+                min: 0,
+                max: maxQty,
+                onChanged: (v) => widget.onChanged(data.copyWith(returnQuantity: v)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Return reason
+          ShopDropdown<String>(
+            value: data.returnReason,
+            label: 'Reason',
+            icon: Icons.help_outline_rounded,
+            options: const [
+              'wrong_size',
+              'wrong_colour',
+              'wrong_product',
+              'defective',
+              'damaged',
+              'changed_mind',
+              'other',
+            ],
+            display: (r) => {
+              'wrong_size': 'Wrong Size',
+              'wrong_colour': 'Wrong Colour',
+              'wrong_product': 'Wrong Product',
+              'defective': 'Defective',
+              'damaged': 'Damaged',
+              'changed_mind': 'Changed Mind',
+              'other': 'Other',
+            }[r] ?? r,
+            onChanged: (v) => {
+              if (v != null) widget.onChanged(data.copyWith(returnReason: v)),
+              if (v == 'other') _showReasonNoteDialog(data),
+            },
+          ),
+          if (data.returnReason == 'other' && data.returnReasonNote.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Note: ${data.returnReasonNote}', style: const TextStyle(fontSize: 10, color: ShopColors.muted)),
+            ),
+          const SizedBox(height: 8),
+          // Condition and stock destination
+          Row(
+            children: [
+              Expanded(
+                child: ShopDropdown<String>(
+                  value: data.itemCondition,
+                  label: 'Condition',
+                  icon: Icons.verified_user_rounded,
+                  options: const ['good', 'needs_inspection', 'damaged', 'return_to_supplier'],
+                  display: (c) => {
+                    'good': 'Good (Resellable)',
+                    'needs_inspection': 'Needs Inspection',
+                    'damaged': 'Damaged',
+                    'return_to_supplier': 'Return to Supplier',
+                  }[c] ?? c,
+                  onChanged: (v) => {
+                    if (v != null) widget.onChanged(data.copyWith(itemCondition: v)),
+                    _updateStockDestinationForCondition(data, v),
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ShopDropdown<String>(
+                  value: data.stockDestination,
+                  label: 'Stock Destination',
+                  icon: Icons.inventory_2_rounded,
+                  options: const ['available', 'inspection', 'damaged', 'supplier_return'],
+                  display: (d) => {
+                    'available': 'Available Stock',
+                    'inspection': 'Inspection',
+                    'damaged': 'Damaged Stock',
+                    'supplier_return': 'Supplier Return',
+                  }[d] ?? d,
+                  onChanged: (v) => {
+                    if (v != null) widget.onChanged(data.copyWith(stockDestination: v)),
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _updateStockDestinationForCondition(_ReturnItemData data, String? condition) {
+    if (condition == 'good') {
+      widget.onChanged(data.copyWith(stockDestination: 'available'));
+    } else if (condition == 'needs_inspection') {
+      widget.onChanged(data.copyWith(stockDestination: 'inspection'));
+    } else if (condition == 'damaged') {
+      widget.onChanged(data.copyWith(stockDestination: 'damaged'));
+    } else if (condition == 'return_to_supplier') {
+      widget.onChanged(data.copyWith(stockDestination: 'supplier_return'));
+    }
+  }
+
+  void _showReasonNoteDialog(_ReturnItemData data) {
+    String note = data.returnReasonNote;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Return Reason Note'),
+        content: TextField(
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Enter details...'),
+          onChanged: (v) => note = v,
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              widget.onChanged(data.copyWith(returnReasonNote: note));
+              Navigator.pop(dialogContext);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExchangeItemCard extends StatelessWidget {
+  const _ExchangeItemCard({
+    required this.returnItem,
+    required this.exchangeData,
+    required this.onPickProduct,
+  });
+
+  final _ReturnItemData returnItem;
+  final _ExchangeItemData exchangeData;
+  final VoidCallback onPickProduct;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Exchange for: ${returnItem.productName} (${returnItem.size} • ${returnItem.color}) x${returnItem.returnQuantity}',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: onPickProduct,
+                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
+                  label: const Text('Pick Product'),
+                ),
+              ],
+            ),
+            if (exchangeData.replacementProductName != null) ...[
+              const SizedBox(height: 8),
+              Text('Replacement: ${exchangeData.replacementProductName}',
+                  style: const TextStyle(color: ShopColors.primary, fontSize: 11, fontWeight: FontWeight.w600)),
+              Row(
+                children: [
+                  Text('Size: ${exchangeData.replacementSize ?? '-'}  Color: ${exchangeData.replacementColor ?? '-'}',
+                      style: const TextStyle(fontSize: 10)),
+                  const SizedBox(width: 12),
+                  Text('Qty: ${exchangeData.replacementQuantity}  Price: K${exchangeData.replacementUnitPrice.toStringAsFixed(2)}',
+                      style: const TextStyle(fontSize: 10)),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RefundSummary extends StatelessWidget {
+  const _RefundSummary({required this.items});
+
+  final List<_ReturnItemData> items;
+
+  @override
+  Widget build(BuildContext context) {
+    double total = 0;
+    for (final item in items) {
+      total += item.unitPrice * item.returnQuantity;
+    }
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ShopColors.paleBlue,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Expanded(child: Text('Total Refund', style: TextStyle(fontWeight: FontWeight.w700))),
+          Text('K${total.toStringAsFixed(2)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: ShopColors.primary)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExchangeSummary extends StatelessWidget {
+  const _ExchangeSummary({required this.items, required this.exchangeData});
+
+  final List<_ReturnItemData> items;
+  final Map<String, _ExchangeItemData> exchangeData;
+
+  @override
+  Widget build(BuildContext context) {
+    double totalOriginal = 0;
+    double totalReplacement = 0;
+    for (final item in items) {
+      totalOriginal += item.unitPrice * item.returnQuantity;
+      final exch = exchangeData[item.saleItemId];
+      if (exch != null && exch.replacementUnitPrice > 0) {
+        totalReplacement += exch.replacementUnitPrice * exch.replacementQuantity;
+      }
+    }
+    final diff = totalReplacement - totalOriginal;
+    
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: diff >= 0 ? ShopColors.orange.withValues(alpha: .15) : ShopColors.greenPale,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Text('Original Value', style: TextStyle(fontWeight: FontWeight.w600))),
+              Text('K${totalOriginal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            ],
+          ),
+          Row(
+            children: [
+              const Expanded(child: Text('Replacement Value', style: TextStyle(fontWeight: FontWeight.w600))),
+              Text('K${totalReplacement.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            ],
+          ),
+          Row(
+            children: [
+              const Expanded(child: Text('Difference', style: TextStyle(fontWeight: FontWeight.w800))),
+              Text(
+                diff >= 0 ? '+K${diff.toStringAsFixed(2)} (Customer pays)' : '-K${(-diff).toStringAsFixed(2)} (Refund/Credit)',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: diff >= 0 ? ShopColors.orange : ShopColors.green,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ResolutionOption extends StatelessWidget {
+  const _ResolutionOption({
+    required this.value,
+    required this.groupValue,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onChanged,
+  });
+
+  final String value;
+  final String groupValue;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = groupValue == value;
+    return Material(
+      color: selected ? ShopColors.paleBlue : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: () => onChanged(value),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            border: Border.all(color: selected ? ShopColors.primary : ShopColors.outline),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: selected ? ShopColors.primary : Colors.transparent,
+                  border: Border.all(color: selected ? ShopColors.primary : ShopColors.outline),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: selected
+                    ? const Icon(Icons.check, color: Colors.white, size: 16)
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Icon(icon, color: selected ? ShopColors.primary : ShopColors.muted, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: TextStyle(color: selected ? ShopColors.primary : ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+                    Text(subtitle, style: TextStyle(color: selected ? ShopColors.primary.withValues(alpha: .7) : ShopColors.muted, fontSize: 10)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SaleInfoItem extends StatelessWidget {
+  const _SaleInfoItem({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 70,
+          child: Text(label, style: const TextStyle(color: ShopColors.muted, fontSize: 10, fontWeight: FontWeight.w600)),
+        ),
+        Expanded(child: Text(value, style: const TextStyle(color: ShopColors.text, fontSize: 10, fontWeight: FontWeight.w600))),
+      ],
+    ),
+  );
+}
+
+class _StepIndicator extends StatelessWidget {
+  const _StepIndicator({required this.number, required this.label, required this.active});
+
+  final int number;
+  final String label;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: active ? ShopColors.primary : ShopColors.pale,
+              shape: BoxShape.circle,
+              border: Border.all(color: active ? ShopColors.primary : ShopColors.outline, width: 2),
+            ),
+            child: Center(
+              child: Text('$number',
+                  style: TextStyle(
+                    color: active ? Colors.white : ShopColors.muted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  )),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(label,
+              style: TextStyle(
+                color: active ? ShopColors.primary : ShopColors.muted,
+                fontSize: 9,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              )),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepConnector extends StatelessWidget {
+  const _StepConnector({required this.active});
+
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: Container(
+      height: 2,
+      margin: const EdgeInsets.only(top: 13),
+      color: active ? ShopColors.primary : ShopColors.outline,
+    ),
+  );
+}
+
+class _QuantitySelector extends StatelessWidget {
+  const _QuantitySelector({
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final int value;
+  final int min;
+  final int max;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: 36,
+    decoration: BoxDecoration(
+      color: const Color(0xFFF0F1F4),
+      border: Border.all(color: const Color(0xFFE6E8ED), width: 1.5),
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          onPressed: value > min ? () => onChanged(value - 1) : null,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.remove_rounded, color: value > min ? ShopColors.primary : ShopColors.muted, size: 18),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text('$value', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        ),
+        IconButton(
+          onPressed: value < max ? () => onChanged(value + 1) : null,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.add_rounded, color: value < max ? ShopColors.primary : ShopColors.muted, size: 18),
         ),
       ],
     ),

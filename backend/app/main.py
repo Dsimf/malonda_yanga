@@ -266,6 +266,87 @@ class SaleCreate(BaseModel):
     customer_phone: str = Field(default="", max_length=40)
 
 
+# ============================================================================
+# Returns & Exchanges Models
+# ============================================================================
+
+class ReturnReason(str):
+    WRONG_SIZE = "wrong_size"
+    WRONG_COLOUR = "wrong_colour"
+    WRONG_PRODUCT = "wrong_product"
+    DEFECTIVE = "defective"
+    DAMAGED = "damaged"
+    CHANGED_MIND = "changed_mind"
+    OTHER = "other"
+
+
+class ItemCondition(str):
+    GOOD = "good"
+    NEEDS_INSPECTION = "needs_inspection"
+    DAMAGED = "damaged"
+    RETURN_TO_SUPPLIER = "return_to_supplier"
+
+
+class StockDestination(str):
+    AVAILABLE = "available"
+    INSPECTION = "inspection"
+    DAMAGED = "damaged"
+    SUPPLIER_RETURN = "supplier_return"
+
+
+class ReturnType(str):
+    REFUND = "refund"
+    EXCHANGE = "exchange"
+    STORE_CREDIT = "store_credit"
+
+
+class ReturnStatus(str):
+    PENDING = "pending"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ReturnItemCreate(BaseModel):
+    original_sale_item_id: str
+    return_quantity: int = Field(gt=0)
+    return_reason: str
+    return_reason_note: str = Field(default="", max_length=200)
+    item_condition: str
+    stock_destination: str
+
+
+class ReturnCreate(BaseModel):
+    original_sale_id: str
+    return_type: str
+    items: list[ReturnItemCreate] = Field(min_length=1)
+    customer_name: str = Field(default="", max_length=160)
+    customer_phone: str = Field(default="", max_length=40)
+    notes: str = Field(default="", max_length=500)
+
+
+class RefundCreate(BaseModel):
+    return_id: str
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    payment_method: str = Field(min_length=1, max_length=80)
+    payment_reference: str = Field(default="", max_length=120)
+
+
+class ExchangeCreate(BaseModel):
+    return_id: str
+    return_item_id: str
+    replacement_product_id: str
+    replacement_variant_id: str | None = None
+    replacement_quantity: int = Field(gt=0)
+    replacement_unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+
+
+class ReturnApproval(BaseModel):
+    return_id: str
+    approve: bool
+    notes: str = Field(default="", max_length=500)
+
+
 class ShopUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1959,6 +2040,729 @@ async def delete_sale(
     if not rows:
         raise HTTPException(status_code=404, detail="Sale not found.")
     return {"deleted": True}
+
+
+# ============================================================================
+# Returns & Exchanges Endpoints
+# ============================================================================
+
+@app.get("/sales/{sale_id}/return-eligibility")
+async def get_return_eligibility(
+    sale_id: str,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> dict[str, Any]:
+    """Returns eligible items and quantities for a sale."""
+    shop = await _owned_shop(user, token)
+    # Verify sale belongs to shop
+    sale_rows = await _table(
+        "GET",
+        "sales",
+        token,
+        params={
+            "id": f"eq.{sale_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "id,customer_name,customer_phone,sold_at",
+            "limit": "1",
+        },
+    )
+    if not sale_rows:
+        raise HTTPException(status_code=404, detail="Sale not found.")
+    sale = sale_rows[0]
+    # Call the database function to get eligibility
+    try:
+        eligibility = await supabase_request(
+            "POST",
+            "/rest/v1/rpc/get_return_eligibility",
+            token=token,
+            body={"p_sale_id": sale_id},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=500, detail="Return eligibility function not found. Run schema migration.")
+        raise
+    return {
+        "sale_id": sale_id,
+        "customer_name": sale.get("customer_name", ""),
+        "customer_phone": sale.get("customer_phone", ""),
+        "sale_date": sale.get("sold_at"),
+        "items": eligibility or [],
+    }
+
+
+@app.post("/returns")
+async def create_return(
+    data: ReturnCreate,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> dict[str, Any]:
+    """Creates a return transaction with items."""
+    shop = await _owned_shop(user, token)
+    
+    # Validate original sale exists and belongs to shop
+    sale_rows = await _table(
+        "GET",
+        "sales",
+        token,
+        params={
+            "id": f"eq.{data.original_sale_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "id,customer_name,customer_phone,sold_at,total",
+            "limit": "1",
+        },
+    )
+    if not sale_rows:
+        raise HTTPException(status_code=404, detail="Original sale not found.")
+    sale = sale_rows[0]
+    
+    # Get eligibility to validate quantities
+    try:
+        eligibility = await supabase_request(
+            "POST",
+            "/rest/v1/rpc/get_return_eligibility",
+            token=token,
+            body={"p_sale_id": data.original_sale_id},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=500, detail="Return eligibility function not found. Run schema migration.")
+        raise
+    
+    eligibility_map = {item["sale_item_id"]: item for item in (eligibility or [])}
+    
+    # Validate each return item
+    for item in data.items:
+        eligible_item = eligibility_map.get(item.original_sale_item_id)
+        if not eligible_item:
+            raise HTTPException(status_code=422, detail=f"Sale item {item.original_sale_item_id} not found in original sale.")
+        eligible_qty = eligible_item.get("eligible_quantity", 0)
+        if item.return_quantity > eligible_qty:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Return quantity ({item.return_quantity}) exceeds eligible quantity ({eligible_qty}) for item {eligible_item.get('product_name', 'unknown')}."
+            )
+        if item.return_quantity <= 0:
+            raise HTTPException(status_code=422, detail="Return quantity must be greater than zero.")
+    
+    # Generate return reference
+    try:
+        return_ref = await supabase_request(
+            "POST",
+            "/rest/v1/rpc/generate_return_reference",
+            token=token,
+            body={"p_shop_id": shop["id"]},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=500, detail="Return reference function not found. Run schema migration.")
+        raise
+    
+    return_reference = return_ref if isinstance(return_ref, str) else str(return_ref)
+    
+    # Calculate totals
+    total_refund = Decimal("0")
+    total_exchange = Decimal("0")
+    total_store_credit = Decimal("0")
+    
+    for item in data.items:
+        eligible_item = eligibility_map[item.original_sale_item_id]
+        unit_price = Decimal(str(eligible_item["unit_price"]))
+        line_amount = unit_price * item.return_quantity
+        if data.return_type == "refund":
+            total_refund += line_amount
+        elif data.return_type == "exchange":
+            total_exchange += line_amount
+        elif data.return_type == "store_credit":
+            total_store_credit += line_amount
+    
+    # Create return record
+    return_data = {
+        "shop_id": shop["id"],
+        "original_sale_id": data.original_sale_id,
+        "return_reference": return_reference,
+        "customer_name": data.customer_name or sale.get("customer_name", ""),
+        "customer_phone": data.customer_phone or sale.get("customer_phone", ""),
+        "return_type": data.return_type,
+        "status": "pending",
+        "total_refund_amount": str(total_refund),
+        "total_exchange_amount": str(total_exchange),
+        "store_credit_amount": str(total_store_credit),
+        "cashier_name": "",  # Will be filled from user context
+        "notes": data.notes,
+    }
+    
+    return_rows = await _table(
+        "POST",
+        "sales_returns",
+        token,
+        params={"select": "*"},
+        body=return_data,
+    )
+    if not return_rows:
+        raise HTTPException(status_code=502, detail="Failed to create return record.")
+    return_record = return_rows[0]
+    return_id = return_record["id"]
+    
+    # Create return items
+    return_items_data = []
+    for item in data.items:
+        eligible_item = eligibility_map[item.original_sale_item_id]
+        unit_price = Decimal(str(eligible_item["unit_price"]))
+        line_refund = unit_price * item.return_quantity if data.return_type == "refund" else Decimal("0")
+        
+        return_items_data.append({
+            "return_id": return_id,
+            "original_sale_item_id": item.original_sale_item_id,
+            "product_id": eligible_item.get("product_id"),
+            "variant_id": eligible_item.get("variant_id"),
+            "product_name": eligible_item.get("product_name", ""),
+            "size": eligible_item.get("size", ""),
+            "color": eligible_item.get("color", ""),
+            "original_quantity": eligible_item.get("original_quantity", 0),
+            "previously_returned_quantity": eligible_item.get("previously_returned", 0),
+            "return_quantity": item.return_quantity,
+            "unit_price": str(unit_price),
+            "line_refund_amount": str(line_refund),
+            "return_reason": item.return_reason,
+            "return_reason_note": item.return_reason_note,
+            "item_condition": item.item_condition,
+            "stock_destination": item.stock_destination,
+        })
+    
+    await _table(
+        "POST",
+        "sales_return_items",
+        token,
+        params={"select": "*"},
+        body=return_items_data,
+    )
+    
+    # If refund type, create pending refund record
+    if data.return_type == "refund" and total_refund > 0:
+        await _table(
+            "POST",
+            "return_refunds",
+            token,
+            params={"select": "*"},
+            body={
+                "return_id": return_id,
+                "amount": str(total_refund),
+                "payment_method": "Pending",
+                "payment_reference": "",
+                "status": "pending",
+                "processed_by": "",
+            },
+        )
+    
+    return {
+        "return_id": return_id,
+        "return_reference": return_reference,
+        "status": "pending",
+        "return_type": data.return_type,
+        "total_refund_amount": str(total_refund),
+        "total_exchange_amount": str(total_exchange),
+        "store_credit_amount": str(total_store_credit),
+        "items": return_items_data,
+    }
+
+
+@app.get("/returns")
+async def list_returns(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    status: str | None = None,
+    return_type: str | None = None,
+    search: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> list[dict[str, Any]]:
+    """Returns paginated list of returns for the shop."""
+    shop = await _owned_shop(user, token)
+    
+    params = {
+        "select": "*",
+        "shop_id": f"eq.{shop['id']}",
+        "order": "created_at.desc",
+        "limit": str(limit),
+    }
+    
+    if start_date:
+        params["created_at"] = f"gte.{start_date.isoformat()}"
+    if end_date:
+        # Add one day to include the end date
+        params["created_at"] = f"lte.{(end_date + timedelta(days=1)).isoformat()}"
+    if status:
+        params["status"] = f"eq.{status}"
+    if return_type:
+        params["return_type"] = f"eq.{return_type}"
+    if search:
+        # Search in return_reference, customer_name, customer_phone
+        params["or"] = f"(return_reference.ilike.*{search}*,customer_name.ilike.*{search}*,customer_phone.ilike.*{search}*)"
+    
+    return await _table("GET", "sales_returns", token, params=params)
+
+
+@app.get("/returns/{return_id}")
+async def get_return(
+    return_id: str,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> dict[str, Any]:
+    """Returns full return details including items, refunds, exchanges."""
+    shop = await _owned_shop(user, token)
+    
+    return_rows = await _table(
+        "GET",
+        "sales_returns",
+        token,
+        params={
+            "id": f"eq.{return_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    if not return_rows:
+        raise HTTPException(status_code=404, detail="Return not found.")
+    return_record = return_rows[0]
+    
+    # Get return items
+    items = await _table(
+        "GET",
+        "sales_return_items",
+        token,
+        params={
+            "return_id": f"eq.{return_id}",
+            "select": "*",
+            "order": "created_at.asc",
+        },
+    )
+    
+    # Get refunds
+    refunds = await _table(
+        "GET",
+        "return_refunds",
+        token,
+        params={
+            "return_id": f"eq.{return_id}",
+            "select": "*",
+            "order": "created_at.asc",
+        },
+    )
+    
+    # Get exchanges
+    exchanges = await _table(
+        "GET",
+        "sales_exchanges",
+        token,
+        params={
+            "return_id": f"eq.{return_id}",
+            "select": "*",
+            "order": "created_at.asc",
+        },
+    )
+    
+    return {
+        **return_record,
+        "items": items or [],
+        "refunds": refunds or [],
+        "exchanges": exchanges or [],
+    }
+
+
+@app.post("/returns/{return_id}/refund")
+async def process_refund(
+    return_id: str,
+    data: RefundCreate,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+    role: str = Depends(current_user_role),
+) -> dict[str, Any]:
+    """Processes the refund payment."""
+    shop = await _owned_shop(user, token)
+    
+    # Get return record
+    return_rows = await _table(
+        "GET",
+        "sales_returns",
+        token,
+        params={
+            "id": f"eq.{return_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    if not return_rows:
+        raise HTTPException(status_code=404, detail="Return not found.")
+    return_record = return_rows[0]
+    
+    if return_record["status"] != "pending":
+        raise HTTPException(status_code=409, detail=f"Return is not in pending status (current: {return_record['status']}).")
+    
+    if return_record["return_type"] != "refund":
+        raise HTTPException(status_code=400, detail="This return is not a refund type.")
+    
+    # Check refund amount matches
+    expected_amount = Decimal(str(return_record["total_refund_amount"]))
+    if data.amount != expected_amount:
+        raise HTTPException(status_code=422, detail=f"Refund amount {data.amount} does not match expected {expected_amount}.")
+    
+    # Check permission for high-value refunds
+    max_without_approval = Decimal(str(shop.get("max_refund_without_approval") or "500"))
+    if role != "owner" and data.amount > max_without_approval:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Refund amount exceeds limit of {max_without_approval}. Owner approval required."
+        )
+    
+    # Update refund record
+    refund_rows = await _table(
+        "GET",
+        "return_refunds",
+        token,
+        params={
+            "return_id": f"eq.{return_id}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    
+    if refund_rows:
+        refund = refund_rows[0]
+        await _table(
+            "PATCH",
+            "return_refunds",
+            token,
+            params={
+                "id": f"eq.{refund['id']}",
+                "select": "*",
+            },
+            body={
+                "amount": str(data.amount),
+                "payment_method": data.payment_method,
+                "payment_reference": data.payment_reference,
+                "status": "completed",
+                "processed_by": user.get("email", ""),
+                "processed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    else:
+        await _table(
+            "POST",
+            "return_refunds",
+            token,
+            params={"select": "*"},
+            body={
+                "return_id": return_id,
+                "amount": str(data.amount),
+                "payment_method": data.payment_method,
+                "payment_reference": data.payment_reference,
+                "status": "completed",
+                "processed_by": user.get("email", ""),
+                "processed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    
+    # Mark return as completed (this also updates stock)
+    try:
+        completed = await supabase_request(
+            "POST",
+            "/rest/v1/rpc/complete_return",
+            token=token,
+            body={"p_return_id": return_id, "p_cashier_name": user.get("email", "")},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=500, detail="Complete return function not found. Run schema migration.")
+        raise
+    
+    return completed
+
+
+@app.post("/returns/{return_id}/exchange")
+async def process_exchange(
+    return_id: str,
+    data: ExchangeCreate,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> dict[str, Any]:
+    """Creates exchange record, checks stock, creates new sale for replacement."""
+    shop = await _owned_shop(user, token)
+    
+    # Get return record
+    return_rows = await _table(
+        "GET",
+        "sales_returns",
+        token,
+        params={
+            "id": f"eq.{return_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    if not return_rows:
+        raise HTTPException(status_code=404, detail="Return not found.")
+    return_record = return_rows[0]
+    
+    if return_record["status"] != "pending":
+        raise HTTPException(status_code=409, detail=f"Return is not in pending status.")
+    
+    if return_record["return_type"] != "exchange":
+        raise HTTPException(status_code=400, detail="This return is not an exchange type.")
+    
+    # Get the return item
+    return_item_rows = await _table(
+        "GET",
+        "sales_return_items",
+        token,
+        params={
+            "id": f"eq.{data.return_item_id}",
+            "return_id": f"eq.{return_id}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    if not return_item_rows:
+        raise HTTPException(status_code=404, detail="Return item not found.")
+    return_item = return_item_rows[0]
+    
+    # Get replacement product and variant
+    product_rows = await _table(
+        "GET",
+        "products",
+        token,
+        params={
+            "id": f"eq.{data.replacement_product_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "id,name,price",
+            "limit": "1",
+        },
+    )
+    if not product_rows:
+        raise HTTPException(status_code=404, detail="Replacement product not found.")
+    product = product_rows[0]
+    
+    variant = None
+    if data.replacement_variant_id:
+        variant_rows = await _table(
+            "GET",
+            "product_variants",
+            token,
+            params={
+                "id": f"eq.{data.replacement_variant_id}",
+                "product_id": f"eq.{data.replacement_product_id}",
+                "shop_id": f"eq.{shop['id']}",
+                "select": "id,size,color,stock",
+                "limit": "1",
+            },
+        )
+        if variant_rows:
+            variant = variant_rows[0]
+            if variant["stock"] < data.replacement_quantity:
+                raise HTTPException(status_code=422, detail="Insufficient stock for replacement variant.")
+        else:
+            raise HTTPException(status_code=404, detail="Replacement variant not found.")
+    else:
+        # Check product-level stock
+        if product.get("quantity", 0) < data.replacement_quantity:
+            raise HTTPException(status_code=422, detail="Insufficient stock for replacement product.")
+    
+    # Calculate price difference
+    replacement_price = Decimal(str(data.replacement_unit_price))
+    original_price = Decimal(str(return_item["unit_price"]))
+    price_diff = (replacement_price - original_price) * data.replacement_quantity
+    
+    # Create exchange record
+    exchange_rows = await _table(
+        "POST",
+        "sales_exchanges",
+        token,
+        params={"select": "*"},
+        body={
+            "return_id": return_id,
+            "return_item_id": data.return_item_id,
+            "replacement_product_id": data.replacement_product_id,
+            "replacement_variant_id": data.replacement_variant_id,
+            "replacement_product_name": product["name"],
+            "replacement_size": variant["size"] if variant else "",
+            "replacement_color": variant["color"] if variant else "",
+            "replacement_quantity": data.replacement_quantity,
+            "replacement_unit_price": str(replacement_price),
+            "price_difference": str(price_diff),
+            "status": "pending",
+        },
+    )
+    if not exchange_rows:
+        raise HTTPException(status_code=502, detail="Failed to create exchange record.")
+    
+    return exchange_rows[0]
+
+
+@app.post("/returns/{return_id}/complete")
+async def complete_return_endpoint(
+    return_id: str,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> dict[str, Any]:
+    """Finalizes the return: updates stock, creates movements, marks complete."""
+    shop = await _owned_shop(user, token)
+    
+    # Verify return exists and belongs to shop
+    return_rows = await _table(
+        "GET",
+        "sales_returns",
+        token,
+        params={
+            "id": f"eq.{return_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    if not return_rows:
+        raise HTTPException(status_code=404, detail="Return not found.")
+    return_record = return_rows[0]
+    
+    if return_record["status"] != "pending":
+        raise HTTPException(status_code=409, detail=f"Return is not in pending status.")
+    
+    # Complete the return (updates stock and creates movements)
+    try:
+        completed = await supabase_request(
+            "POST",
+            "/rest/v1/rpc/complete_return",
+            token=token,
+            body={"p_return_id": return_id, "p_cashier_name": user.get("email", "")},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=500, detail="Complete return function not found. Run schema migration.")
+        raise
+    
+    # If exchange type, process the replacement sale
+    if return_record["return_type"] == "exchange":
+        await _process_exchange_replacements(return_id, shop["id"], token, user.get("email", ""))
+    
+    return completed
+
+
+async def _process_exchange_replacements(
+    return_id: str,
+    shop_id: str,
+    token: str,
+    cashier_email: str,
+) -> None:
+    """Processes exchange replacements by creating new sales."""
+    exchanges = await _table(
+        "GET",
+        "sales_exchanges",
+        token,
+        params={
+            "return_id": f"eq.{return_id}",
+            "select": "*",
+        },
+    )
+    
+    for exchange in exchanges or []:
+        if exchange["status"] != "pending":
+            continue
+        
+        # Create a new sale for the replacement
+        sale_items = [{
+            "product_id": exchange["replacement_product_id"],
+            "quantity": exchange["replacement_quantity"],
+            "size": exchange.get("replacement_size", ""),
+            "color": exchange.get("replacement_color", ""),
+            "variant_id": exchange.get("replacement_variant_id"),
+        }]
+        
+        try:
+            new_sale = await supabase_request(
+                "POST",
+                "/rest/v1/rpc/create_shop_sale",
+                token=token,
+                body={
+                    "p_shop_id": shop_id,
+                    "p_discount_percent": "0",
+                    "p_payment_method": "Exchange",
+                    "p_sale_type": "Walk-in",
+                    "p_items": sale_items,
+                    "p_layby_deposit": "0",
+                    "p_customer_name": "",
+                    "p_customer_phone": "",
+                    "p_discount_type": "percent",
+                    "p_discount_value": "0",
+                },
+            )
+            
+            if isinstance(new_sale, dict) and new_sale.get("id"):
+                await _table(
+                    "PATCH",
+                    "sales_exchanges",
+                    token,
+                    params={"id": f"eq.{exchange['id']}", "select": "*"},
+                    body={
+                        "status": "completed",
+                        "new_sale_id": new_sale["id"],
+                    },
+                )
+        except HTTPException:
+            # Log error but don't fail the whole return
+            print(f"Failed to create exchange sale for exchange {exchange['id']}", flush=True)
+
+
+@app.post("/returns/{return_id}/approve")
+async def approve_return(
+    return_id: str,
+    data: ReturnApproval,
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+    _: None = Depends(require_owner),
+) -> dict[str, Any]:
+    """Owner-only approval for high-value returns."""
+    shop = await _owned_shop(user, token)
+    
+    return_rows = await _table(
+        "GET",
+        "sales_returns",
+        token,
+        params={
+            "id": f"eq.{return_id}",
+            "shop_id": f"eq.{shop['id']}",
+            "select": "*",
+            "limit": "1",
+        },
+    )
+    if not return_rows:
+        raise HTTPException(status_code=404, detail="Return not found.")
+    
+    if not data.approve:
+        await _table(
+            "PATCH",
+            "sales_returns",
+            token,
+            params={"id": f"eq.{return_id}", "select": "*"},
+            body={"status": "cancelled", "notes": data.notes},
+        )
+        return {"status": "cancelled"}
+    
+    # Approve and complete
+    try:
+        completed = await supabase_request(
+            "POST",
+            "/rest/v1/rpc/complete_return",
+            token=token,
+            body={"p_return_id": return_id, "p_cashier_name": user.get("email", "")},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=500, detail="Complete return function not found. Run schema migration.")
+        raise
+    
+    return completed
 
 
 @app.get("/laybys")

@@ -248,6 +248,67 @@ class ApiClient {
     await _send('DELETE', '/sales/$saleId');
   }
 
+  // ============================================================================
+  // Returns & Exchanges
+  // ============================================================================
+
+  /// Checks what items from a sale are eligible for return.
+  static Future<Map<String, dynamic>> getReturnEligibility(String saleId) async =>
+      (await _send('GET', '/sales/$saleId/return-eligibility')) as Map<String, dynamic>;
+
+  /// Creates a return/exchange transaction.
+  static Future<Map<String, dynamic>> createReturn(Map<String, dynamic> data) async =>
+      (await _send('POST', '/returns', body: data)) as Map<String, dynamic>;
+
+  /// Lists returns with optional filters.
+  static Future<List<Map<String, dynamic>>> getReturns({
+    DateTime? startDate,
+    DateTime? endDate,
+    String? status,
+    String? returnType,
+    String? search,
+    int limit = 50,
+  }) async {
+    final query = <String, String>{};
+    if (startDate != null) query['start_date'] = _dateOnly(startDate);
+    if (endDate != null) query['end_date'] = _dateOnly(endDate);
+    if (status != null) query['status'] = status;
+    if (returnType != null) query['return_type'] = returnType;
+    if (search != null && search.isNotEmpty) query['search'] = search;
+    query['limit'] = limit.toString();
+    final data = await _send('GET', '/returns', query: query);
+    return (data as List).cast<Map<String, dynamic>>();
+  }
+
+  /// Gets full return details including items, refunds, and exchanges.
+  static Future<Map<String, dynamic>> getReturn(String returnId) async =>
+      (await _send('GET', '/returns/$returnId')) as Map<String, dynamic>;
+
+  /// Processes a refund payment for a return.
+  static Future<Map<String, dynamic>> processRefund(
+    String returnId,
+    Map<String, dynamic> data,
+  ) async =>
+      (await _send('POST', '/returns/$returnId/refund', body: data)) as Map<String, dynamic>;
+
+  /// Processes an exchange for a return.
+  static Future<Map<String, dynamic>> processExchange(
+    String returnId,
+    Map<String, dynamic> data,
+  ) async =>
+      (await _send('POST', '/returns/$returnId/exchange', body: data)) as Map<String, dynamic>;
+
+  /// Completes a return (updates stock, creates movements).
+  static Future<Map<String, dynamic>> completeReturn(String returnId) async =>
+      (await _send('POST', '/returns/$returnId/complete', body: {})) as Map<String, dynamic>;
+
+  /// Owner approves or rejects a high-value return.
+  static Future<Map<String, dynamic>> approveReturn(
+    String returnId,
+    Map<String, dynamic> data,
+  ) async =>
+      (await _send('POST', '/returns/$returnId/approve', body: data)) as Map<String, dynamic>;
+
   static Future<List<Map<String, dynamic>>> laybys() async =>
       ((await _send('GET', '/laybys')) as List).cast<Map<String, dynamic>>();
 

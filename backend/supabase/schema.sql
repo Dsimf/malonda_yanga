@@ -1117,3 +1117,459 @@ revoke all on function public.create_shop_sale(uuid, numeric, text, jsonb, numer
   from public, anon;
 grant execute on function public.create_shop_sale(uuid, numeric, text, jsonb, numeric, text, text, text, numeric, text)
   to authenticated;
+
+-- ============================================================================
+-- Returns & Exchanges Feature
+-- ============================================================================
+
+-- Main return transaction record
+create table if not exists public.sales_returns (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  original_sale_id uuid not null references public.sales(id) on delete cascade,
+  return_reference text not null unique,
+  customer_name text not null default '',
+  customer_phone text not null default '',
+  return_type text not null check (return_type in ('refund', 'exchange', 'store_credit')),
+  status text not null default 'pending' check (status in ('pending', 'completed', 'failed', 'cancelled')),
+  total_refund_amount numeric(12, 2) not null default 0 check (total_refund_amount >= 0),
+  total_exchange_amount numeric(12, 2) not null default 0 check (total_exchange_amount >= 0),
+  store_credit_amount numeric(12, 2) not null default 0 check (store_credit_amount >= 0),
+  cashier_name text not null default '',
+  approved_by text,
+  approved_at timestamptz,
+  notes text not null default '',
+  created_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+
+create index if not exists sales_returns_shop_idx on public.sales_returns (shop_id, created_at desc);
+create index if not exists sales_returns_original_sale_idx on public.sales_returns (original_sale_id);
+create index if not exists sales_returns_reference_idx on public.sales_returns (return_reference);
+
+alter table public.sales_returns enable row level security;
+
+-- Individual items being returned, linked to original sale items
+create table if not exists public.sales_return_items (
+  id uuid primary key default gen_random_uuid(),
+  return_id uuid not null references public.sales_returns(id) on delete cascade,
+  original_sale_item_id uuid not null references public.sale_items(id) on delete cascade,
+  product_id uuid references public.products(id) on delete set null,
+  variant_id uuid references public.product_variants(id) on delete set null,
+  product_name text not null,
+  size text not null default '',
+  color text not null default '',
+  original_quantity integer not null check (original_quantity > 0),
+  previously_returned_quantity integer not null default 0 check (previously_returned_quantity >= 0),
+  return_quantity integer not null check (return_quantity > 0),
+  unit_price numeric(12, 2) not null check (unit_price >= 0),
+  line_refund_amount numeric(12, 2) not null default 0,
+  return_reason text not null check (return_reason in (
+    'wrong_size', 'wrong_colour', 'wrong_product', 'defective', 'damaged', 'changed_mind', 'other'
+  )),
+  return_reason_note text not null default '',
+  item_condition text not null check (item_condition in (
+    'good', 'needs_inspection', 'damaged', 'return_to_supplier'
+  )),
+  stock_destination text not null check (stock_destination in (
+    'available', 'inspection', 'damaged', 'supplier_return'
+  )),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists sales_return_items_return_idx on public.sales_return_items (return_id);
+create index if not exists sales_return_items_original_item_idx on public.sales_return_items (original_sale_item_id);
+
+alter table public.sales_return_items enable row level security;
+
+-- Refund payment details for each return
+create table if not exists public.return_refunds (
+  id uuid primary key default gen_random_uuid(),
+  return_id uuid not null references public.sales_returns(id) on delete cascade,
+  amount numeric(12, 2) not null check (amount > 0),
+  payment_method text not null,
+  payment_reference text not null default '',
+  status text not null default 'pending' check (status in ('pending', 'completed', 'failed', 'cancelled')),
+  processed_by text not null default '',
+  processed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists return_refunds_return_idx on public.return_refunds (return_id);
+
+alter table public.return_refunds enable row level security;
+
+-- Exchange/replacement items
+create table if not exists public.sales_exchanges (
+  id uuid primary key default gen_random_uuid(),
+  return_id uuid not null references public.sales_returns(id) on delete cascade,
+  return_item_id uuid not null references public.sales_return_items(id) on delete cascade,
+  replacement_product_id uuid not null references public.products(id) on delete cascade,
+  replacement_variant_id uuid references public.product_variants(id) on delete set null,
+  replacement_product_name text not null,
+  replacement_size text not null default '',
+  replacement_color text not null default '',
+  replacement_quantity integer not null check (replacement_quantity > 0),
+  replacement_unit_price numeric(12, 2) not null check (replacement_unit_price >= 0),
+  price_difference numeric(12, 2) not null default 0,
+  status text not null default 'pending' check (status in ('pending', 'completed', 'cancelled')),
+  new_sale_id uuid references public.sales(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists sales_exchanges_return_idx on public.sales_exchanges (return_id);
+
+alter table public.sales_exchanges enable row level security;
+
+-- Customer store credit ledger
+create table if not exists public.store_credit_transactions (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  customer_name text not null,
+  customer_phone text not null default '',
+  return_id uuid references public.sales_returns(id) on delete set null,
+  transaction_type text not null check (transaction_type in ('issued', 'redeemed', 'expired', 'adjusted')),
+  amount numeric(12, 2) not null,
+  balance_after numeric(12, 2) not null,
+  reference text not null default '',
+  notes text not null default '',
+  created_by text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists store_credit_transactions_shop_customer_idx on public.store_credit_transactions (shop_id, customer_name, customer_phone);
+create index if not exists store_credit_transactions_return_idx on public.store_credit_transactions (return_id);
+
+alter table public.store_credit_transactions enable row level security;
+
+-- Add return reference to stock movements for audit trail
+alter table public.stock_movements
+  add column if not exists return_id uuid references public.sales_returns(id) on delete set null;
+
+create index if not exists stock_movements_return_idx on public.stock_movements (return_id);
+
+-- Shop setting for refund approval limit
+alter table public.shops
+  add column if not exists max_refund_without_approval numeric(12, 2) not null default 500;
+
+-- ============================================================================
+-- RLS Policies for Returns & Exchanges
+-- ============================================================================
+
+-- Sales Returns
+drop policy if exists "Shop owners manage sales returns" on public.sales_returns;
+create policy "Shop owners manage sales returns" on public.sales_returns
+  for all to authenticated
+  using (exists (select 1 from public.shops where shops.id = sales_returns.shop_id and shops.owner_id = auth.uid()))
+  with check (exists (select 1 from public.shops where shops.id = sales_returns.shop_id and shops.owner_id = auth.uid()));
+
+drop policy if exists "Shop members read sales returns" on public.sales_returns;
+create policy "Shop members read sales returns" on public.sales_returns
+  for select to authenticated using (
+    exists (select 1 from public.shop_users where shop_users.shop_id = sales_returns.shop_id and shop_users.user_id = auth.uid())
+  );
+
+drop policy if exists "Shop members create sales returns" on public.sales_returns;
+create policy "Shop members create sales returns" on public.sales_returns
+  for insert to authenticated with check (
+    exists (select 1 from public.shop_users where shop_users.shop_id = sales_returns.shop_id and shop_users.user_id = auth.uid())
+  );
+
+-- Sales Return Items
+drop policy if exists "Shop owners manage return items" on public.sales_return_items;
+create policy "Shop owners manage return items" on public.sales_return_items
+  for all to authenticated
+  using (exists (
+    select 1 from public.sales_returns sr
+    join public.shops s on s.id = sr.shop_id
+    where sr.id = sales_return_items.return_id and s.owner_id = auth.uid()
+  ))
+  with check (exists (
+    select 1 from public.sales_returns sr
+    join public.shops s on s.id = sr.shop_id
+    where sr.id = sales_return_items.return_id and s.owner_id = auth.uid()
+  ));
+
+drop policy if exists "Shop members read return items" on public.sales_return_items;
+create policy "Shop members read return items" on public.sales_return_items
+  for select to authenticated using (
+    exists (
+      select 1 from public.sales_returns sr
+      join public.shop_users su on su.shop_id = sr.shop_id
+      where sr.id = sales_return_items.return_id and su.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Shop members create return items" on public.sales_return_items;
+create policy "Shop members create return items" on public.sales_return_items
+  for insert to authenticated with check (
+    exists (
+      select 1 from public.sales_returns sr
+      join public.shop_users su on su.shop_id = sr.shop_id
+      where sr.id = sales_return_items.return_id and su.user_id = auth.uid()
+    )
+  );
+
+-- Return Refunds
+drop policy if exists "Shop owners manage return refunds" on public.return_refunds;
+create policy "Shop owners manage return refunds" on public.return_refunds
+  for all to authenticated
+  using (exists (
+    select 1 from public.sales_returns sr
+    join public.shops s on s.id = sr.shop_id
+    where sr.id = return_refunds.return_id and s.owner_id = auth.uid()
+  ))
+  with check (exists (
+    select 1 from public.sales_returns sr
+    join public.shops s on s.id = sr.shop_id
+    where sr.id = return_refunds.return_id and s.owner_id = auth.uid()
+  ));
+
+drop policy if exists "Shop members read return refunds" on public.return_refunds;
+create policy "Shop members read return refunds" on public.return_refunds
+  for select to authenticated using (
+    exists (
+      select 1 from public.sales_returns sr
+      join public.shop_users su on su.shop_id = sr.shop_id
+      where sr.id = return_refunds.return_id and su.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Shop members create return refunds" on public.return_refunds;
+create policy "Shop members create return refunds" on public.return_refunds
+  for insert to authenticated with check (
+    exists (
+      select 1 from public.sales_returns sr
+      join public.shop_users su on su.shop_id = sr.shop_id
+      where sr.id = return_refunds.return_id and su.user_id = auth.uid()
+    )
+  );
+
+-- Sales Exchanges
+drop policy if exists "Shop owners manage exchanges" on public.sales_exchanges;
+create policy "Shop owners manage exchanges" on public.sales_exchanges
+  for all to authenticated
+  using (exists (
+    select 1 from public.sales_returns sr
+    join public.shops s on s.id = sr.shop_id
+    where sr.id = sales_exchanges.return_id and s.owner_id = auth.uid()
+  ))
+  with check (exists (
+    select 1 from public.sales_returns sr
+    join public.shops s on s.id = sr.shop_id
+    where sr.id = sales_exchanges.return_id and s.owner_id = auth.uid()
+  ));
+
+drop policy if exists "Shop members read exchanges" on public.sales_exchanges;
+create policy "Shop members read exchanges" on public.sales_exchanges
+  for select to authenticated using (
+    exists (
+      select 1 from public.sales_returns sr
+      join public.shop_users su on su.shop_id = sr.shop_id
+      where sr.id = sales_exchanges.return_id and su.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Shop members create exchanges" on public.sales_exchanges;
+create policy "Shop members create exchanges" on public.sales_exchanges
+  for insert to authenticated with check (
+    exists (
+      select 1 from public.sales_returns sr
+      join public.shop_users su on su.shop_id = sr.shop_id
+      where sr.id = sales_exchanges.return_id and su.user_id = auth.uid()
+    )
+  );
+
+-- Store Credit Transactions
+drop policy if exists "Shop owners manage store credit" on public.store_credit_transactions;
+create policy "Shop owners manage store credit" on public.store_credit_transactions
+  for all to authenticated
+  using (exists (select 1 from public.shops where shops.id = store_credit_transactions.shop_id and shops.owner_id = auth.uid()))
+  with check (exists (select 1 from public.shops where shops.id = store_credit_transactions.shop_id and shops.owner_id = auth.uid()));
+
+drop policy if exists "Shop members read store credit" on public.store_credit_transactions;
+create policy "Shop members read store credit" on public.store_credit_transactions
+  for select to authenticated using (
+    exists (select 1 from public.shop_users where shop_users.shop_id = store_credit_transactions.shop_id and shop_users.user_id = auth.uid())
+  );
+
+drop policy if exists "Shop members create store credit" on public.store_credit_transactions;
+create policy "Shop members create store credit" on public.store_credit_transactions
+  for insert to authenticated with check (
+    exists (select 1 from public.shop_users where shop_users.shop_id = store_credit_transactions.shop_id and shop_users.user_id = auth.uid())
+  );
+
+-- Grants for new tables
+grant select, insert, update, delete on public.sales_returns to authenticated;
+grant select, insert, update, delete on public.sales_return_items to authenticated;
+grant select, insert, update, delete on public.return_refunds to authenticated;
+grant select, insert, update, delete on public.sales_exchanges to authenticated;
+grant select, insert, update, delete on public.store_credit_transactions to authenticated;
+
+-- ============================================================================
+-- Helper Functions for Returns
+-- ============================================================================
+
+-- Generate unique return reference (e.g., RET-000123)
+create or replace function public.generate_return_reference(p_shop_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer;
+  v_reference text;
+begin
+  select count(*) + 1 into v_count
+  from public.sales_returns
+  where shop_id = p_shop_id;
+  v_reference := 'RET-' || lpad(v_count::text, 6, '0');
+  return v_reference;
+end;
+$$;
+
+revoke all on function public.generate_return_reference(uuid) from public, anon;
+grant execute on function public.generate_return_reference(uuid) to authenticated;
+
+-- Calculate eligible return quantities for a sale
+create or replace function public.get_return_eligibility(p_sale_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_result jsonb := '[]'::jsonb;
+  v_item record;
+  v_returned integer;
+  v_eligible integer;
+begin
+  for v_item in
+    select
+      si.id as sale_item_id,
+      si.product_id,
+      si.variant_id,
+      si.product_name,
+      si.quantity as original_quantity,
+      si.unit_price,
+      si.size,
+      si.color,
+      p.category,
+      p.sub_category
+    from public.sale_items si
+    left join public.products p on p.id = si.product_id
+    where si.sale_id = p_sale_id
+  loop
+    select coalesce(sum(ri.return_quantity), 0) into v_returned
+    from public.sales_return_items ri
+    where ri.original_sale_item_id = v_item.sale_item_id;
+    
+    v_eligible := v_item.original_quantity - v_returned;
+    
+    v_result := v_result || jsonb_build_object(
+      'sale_item_id', v_item.sale_item_id,
+      'product_id', v_item.product_id,
+      'variant_id', v_item.variant_id,
+      'product_name', v_item.product_name,
+      'category', v_item.category,
+      'sub_category', v_item.sub_category,
+      'original_quantity', v_item.original_quantity,
+      'previously_returned', v_returned,
+      'eligible_quantity', greatest(v_eligible, 0),
+      'unit_price', v_item.unit_price,
+      'size', v_item.size,
+      'color', v_item.color
+    );
+  end loop;
+  
+  return v_result;
+end;
+$$;
+
+revoke all on function public.get_return_eligibility(uuid) from public, anon;
+grant execute on function public.get_return_eligibility(uuid) to authenticated;
+
+-- Complete a return: update stock, create movements, mark complete
+create or replace function public.complete_return(p_return_id uuid, p_cashier_name text default '')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_return public.sales_returns%rowtype;
+  v_item public.sales_return_items%rowtype;
+  v_delta integer;
+  v_movement_type text;
+  v_reason text;
+begin
+  select * into v_return from public.sales_returns where id = p_return_id for update;
+  if not found then
+    raise exception 'Return not found.';
+  end if;
+  if v_return.status <> 'pending' then
+    raise exception 'Return is not in pending status.';
+  end if;
+
+  for v_item in
+    select * from public.sales_return_items where return_id = p_return_id
+  loop
+    -- Determine stock movement based on condition and destination
+    if v_item.stock_destination = 'available' and v_item.variant_id is not null then
+      v_delta := v_item.return_quantity;
+      v_movement_type := 'return_good';
+      v_reason := 'Return to available stock: ' || v_return.return_reference;
+      update public.product_variants
+      set stock = stock + v_delta
+      where id = v_item.variant_id;
+    elsif v_item.stock_destination = 'inspection' and v_item.variant_id is not null then
+      v_delta := 0;
+      v_movement_type := 'return_inspection';
+      v_reason := 'Return to inspection: ' || v_return.return_reference;
+    elsif v_item.stock_destination = 'damaged' and v_item.variant_id is not null then
+      v_delta := 0;
+      v_movement_type := 'return_damaged';
+      v_reason := 'Return marked damaged: ' || v_return.return_reference;
+    elsif v_item.stock_destination = 'supplier_return' and v_item.variant_id is not null then
+      v_delta := -v_item.return_quantity;
+      v_movement_type := 'return_supplier';
+      v_reason := 'Return to supplier: ' || v_return.return_reference;
+      update public.product_variants
+      set stock = stock + v_delta
+      where id = v_item.variant_id;
+    else
+      v_delta := 0;
+      v_movement_type := 'return_other';
+      v_reason := 'Return processed: ' || v_return.return_reference;
+    end if;
+
+    -- Create stock movement record
+    insert into public.stock_movements (
+      shop_id, product_id, variant_id, movement_type, quantity_delta,
+      reason, note, actor, sale_id, return_id
+    ) values (
+      v_return.shop_id,
+      v_item.product_id,
+      v_item.variant_id,
+      v_movement_type,
+      v_delta,
+      v_reason,
+      'Condition: ' || v_item.item_condition || ', Destination: ' || v_item.stock_destination,
+      v_return.cashier_name,
+      v_return.original_sale_id,
+      v_return.id
+    );
+  end loop;
+
+  update public.sales_returns
+  set status = 'completed', completed_at = now()
+  where id = p_return_id
+  returning * into v_return;
+
+  return to_jsonb(v_return);
+end;
+$$;
+
+revoke all on function public.complete_return(uuid, text) from public, anon;
+grant execute on function public.complete_return(uuid, text) to authenticated;
