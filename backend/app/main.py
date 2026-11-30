@@ -279,6 +279,8 @@ class ShopUpdate(BaseModel):
     tiktok: str | None = Field(default=None, max_length=120)
     whatsapp: str | None = Field(default=None, max_length=120)
     calls: str | None = Field(default=None, max_length=120)
+    low_stock_threshold: int | None = Field(default=None, ge=0, le=1000)
+    out_of_stock_alert_enabled: bool | None = None
 
 
 security = HTTPBearer(auto_error=False)
@@ -2099,6 +2101,7 @@ async def dashboard(
     token: str = Depends(_bearer_token),
 ) -> dict[str, Any]:
     shop = await _owned_shop(user, token)
+    low_stock_threshold = int(shop.get("low_stock_threshold") or 5)
     today = datetime.now(timezone(timedelta(hours=2))).date()
     filters = {"shop_id": f"eq.{shop['id']}"}
     product_rows = await _table(
@@ -2123,7 +2126,8 @@ async def dashboard(
     return {
         "product_count": len(product_rows),
         "stock_count": sum(int(product["quantity"]) for product in product_rows),
-        "low_stock_count": sum(int(product["quantity"]) <= 5 for product in product_rows),
+        "low_stock_count": sum(int(product["quantity"]) <= low_stock_threshold for product in product_rows),
+        "out_of_stock_count": sum(int(product["quantity"]) == 0 for product in product_rows),
         "today_sales": sum(float(sale["total"]) for sale in sale_rows),
     }
 

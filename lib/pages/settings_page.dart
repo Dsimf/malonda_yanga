@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../pages/inventory_page.dart' show showImageSourceSheet;
 import '../services/api_client.dart';
 import '../services/shop_profile.dart';
+import '../services/stock_alert_settings.dart';
 import '../services/urban7_branding.dart';
 import '../widgets/shop_dialogs.dart';
 import '../widgets/shop_ui.dart';
@@ -71,6 +72,16 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _openStockAlerts() async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _StockAlertsDialog(),
+    );
+    if (result == true && mounted) {
+      showShopMessage(context, 'Stock alert settings updated.');
+    }
+  }
+
   Future<void> _checkCloudData() async {
     try {
       final summary = await ApiClient.dashboard();
@@ -129,6 +140,12 @@ class _SettingsPageState extends State<SettingsPage> {
                       title: 'Suppliers',
                       subtitle: 'Garment vendors, orders & invoices',
                       onTap: () => Navigator.pushNamed(context, '/suppliers'),
+                    ),
+                    _SettingTile(
+                      icon: Icons.notifications_active_outlined,
+                      title: 'Stock Alerts',
+                      subtitle: 'Low-stock threshold & out-of-stock alerts',
+                      onTap: _openStockAlerts,
                     ),
                     _SettingTile(
                       icon: Icons.payments_outlined,
@@ -898,6 +915,96 @@ class _ShopInfoDialogState extends State<_ShopInfoDialog> {
       ),
     ),
   );
+}
+
+class _StockAlertsDialog extends StatefulWidget {
+  const _StockAlertsDialog();
+
+  @override
+  State<_StockAlertsDialog> createState() => _StockAlertsDialogState();
+}
+
+class _StockAlertsDialogState extends State<_StockAlertsDialog> {
+  late final _threshold = TextEditingController(
+    text: stockAlertSettings.lowStockThreshold.toString(),
+  );
+  bool _outOfStockEnabled = stockAlertSettings.outOfStockAlertEnabled;
+
+  @override
+  void dispose() {
+    _threshold.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final value = int.tryParse(_threshold.text.trim());
+    if (value == null || value < 0 || value > 1000) {
+      showShopMessage(context, 'Enter a threshold between 0 and 1000.');
+      return;
+    }
+    await stockAlertSettings.setLowStockThreshold(value);
+    await stockAlertSettings.setOutOfStockAlertEnabled(_outOfStockEnabled);
+    if (!mounted) return;
+    Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => ShopPopup(
+        title: 'Stock Alerts',
+        icon: Icons.notifications_active_outlined,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _DialogSectionLabel('LOW STOCK THRESHOLD'),
+            const SizedBox(height: 7),
+            Text(
+              'Products with quantity at or below this level trigger a low-stock alert.',
+              style: const TextStyle(color: ShopColors.muted, fontSize: 11),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _threshold,
+              keyboardType: TextInputType.number,
+              decoration: shopFieldDecoration(
+                'Threshold (units)',
+                icon: Icons.inventory_2_outlined,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const _DialogSectionLabel('OUT OF STOCK ALERT'),
+            const SizedBox(height: 7),
+            Text(
+              'Show a separate alert when a product reaches zero stock.',
+              style: const TextStyle(color: ShopColors.muted, fontSize: 11),
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Transform.scale(
+                scale: 0.85,
+                child: Checkbox(
+                  value: _outOfStockEnabled,
+                  onChanged: (v) => setState(() => _outOfStockEnabled = v ?? false),
+                  activeColor: ShopColors.primary,
+                ),
+              ),
+              title: const Text(
+                'Enable out-of-stock alerts',
+                style: TextStyle(color: ShopColors.text, fontSize: 14, fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text(
+                'Products with 0 stock appear in a dedicated out-of-stock section.',
+                style: TextStyle(color: ShopColors.muted, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+        footer: ShopPopupActions(
+          onCancel: () => Navigator.pop(context),
+          onConfirm: _save,
+        ),
+      );
 }
 
 class _ShopInfoResult {

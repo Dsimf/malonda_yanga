@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../pages/inventory_page.dart' show routeObserver;
 import '../services/api_client.dart';
+import '../services/stock_alert_settings.dart';
 import '../widgets/shop_dialogs.dart';
 import '../widgets/shop_ui.dart';
 
@@ -8,8 +10,12 @@ Future<void> _showLowStockNotifications(BuildContext context) async {
   try {
     final products = await ApiClient.products();
     if (!context.mounted) return;
+    final threshold = stockAlertSettings.lowStockThreshold;
     final lowStock = products
-        .where((product) => (product['quantity'] as num) <= 5)
+        .where((product) {
+          final q = product['quantity'];
+          return q != null && (q as num) <= threshold;
+        })
         .toList();
     await showShopListPopup(
       context: context,
@@ -17,11 +23,11 @@ Future<void> _showLowStockNotifications(BuildContext context) async {
       icon: Icons.warning_amber_rounded,
       accent: ShopColors.orange,
       children: lowStock.isEmpty
-          ? const [
+          ? [
               Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  'All products have more than 5 items in stock.',
+                  'All products have more than ${stockAlertSettings.lowStockThreshold} items in stock.',
                   style: TextStyle(color: ShopColors.muted, fontSize: 14),
                 ),
               ),
@@ -86,8 +92,25 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with RouteAware {
   final _urgentStockKey = GlobalKey<_UrgentStockAlertsState>();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    routeObserver.subscribe(this, ModalRoute.of(context)!);
+  }
+
+  @override
+  void didPopNext() {
+    _urgentStockKey.currentState?.refresh();
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    super.dispose();
+  }
 
   Future<void> _onRefresh() async {
     _urgentStockKey.currentState?.refresh();
@@ -262,8 +285,24 @@ class _DashboardMetricsState extends State<_DashboardMetrics> {
               const SizedBox(width: 10),
               Expanded(
                 child: _DashboardMetric(
+                  icon: Icons.cancel_outlined,
+                  label: 'Out of Stock',
+                  value: '${data['out_of_stock_count'] ?? 0}',
+                  iconColor: ShopColors.red,
+                  iconBackground: const Color(0xFFFFF0E4),
+                  valueColor: ShopColors.red,
+                  onTap: () => _showLowStockNotifications(context),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _DashboardMetric(
                   icon: Icons.trending_up_rounded,
-                  label: 'Today’s Sales',
+                  label: "Today's Sales",
                   value: 'K${data['today_sales']}',
                   iconColor: ShopColors.green,
                   iconBackground: const Color(0xFFD3F9EB),
@@ -295,12 +334,23 @@ class _UrgentStockAlertsState extends State<_UrgentStockAlerts> {
   void initState() {
     super.initState();
     _products = ApiClient.products();
+    stockAlertSettings.addListener(_onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    setState(() {});
   }
 
   void refresh() {
     setState(() {
       _products = ApiClient.products();
     });
+  }
+
+  @override
+  void dispose() {
+    stockAlertSettings.removeListener(_onSettingsChanged);
+    super.dispose();
   }
 
   @override
@@ -317,32 +367,86 @@ class _UrgentStockAlertsState extends State<_UrgentStockAlerts> {
           if (!snapshot.hasData) {
             return const LinearProgressIndicator();
           }
-          final lowStock = snapshot.data!
+          final products = snapshot.data!;
+          final threshold = stockAlertSettings.lowStockThreshold;
+          final lowStock = products
               .where((product) {
                 final q = product['quantity'];
-                if (q == null) return false;
-                return (q as num) <= 5;
+                return q != null && q <= threshold && q > 0;
               })
-              .toList();
-          if (lowStock.isEmpty) {
+              .toList()
+            .take(5)
+            .toList();
+          final outOfStock = stockAlertSettings.outOfStockAlertEnabled
+              ? products
+                  .where((product) {
+                    final q = product['quantity'];
+                    return q != null && q == 0;
+                  })
+                  .toList()
+                .take(5)
+                .toList()
+              : <Map<String, dynamic>>[];
+
+          final hasLow = lowStock.isNotEmpty;
+          final hasOut = outOfStock.isNotEmpty;
+          if (!hasLow && !hasOut) {
             return const Text(
               'No products currently need restocking.',
               style: TextStyle(color: ShopColors.muted),
             );
           }
           return Column(
-            children: lowStock.take(5).map((product) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 9),
-                child: _StockAlert(
-                  title: product['name'] as String,
-                  price: 'K${product['price']}',
-                  count: '${product['quantity']} left',
-                  icon: Icons.inventory_2_outlined,
-                  onRestock: widget.onRestock,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hasLow) ...[
+                const Text(
+                  'LOW STOCK ALERT',
+                  style: TextStyle(
+                      color: ShopColors.orange,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: .6),
                 ),
-              );
-            }).toList(),
+                const SizedBox(height: 6),
+                ...lowStock.map((product) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 9),
+                    child: _StockAlert(
+                      title: product['name'] as String,
+                      price: 'K${product['price']}',
+                      count: '${product['quantity']} left',
+                      icon: Icons.inventory_2_outlined,
+                      onRestock: widget.onRestock,
+                    ),
+                  );
+                }),
+              ],
+              if (hasOut && hasLow) const SizedBox(height: 12),
+              if (hasOut) ...[
+                const Text(
+                  'OUT OF STOCK',
+                  style: TextStyle(
+                      color: ShopColors.red,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: .6),
+                ),
+                const SizedBox(height: 6),
+                ...outOfStock.map((product) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 9),
+                    child: _StockAlert(
+                      title: product['name'] as String,
+                      price: 'K${product['price']}',
+                      count: '0 left (Out)',
+                      icon: Icons.cancel_outlined,
+                      onRestock: widget.onRestock,
+                    ),
+                  );
+                }),
+              ],
+            ],
           );
         },
       );

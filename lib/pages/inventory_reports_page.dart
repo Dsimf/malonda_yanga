@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_client.dart';
+import '../services/stock_alert_settings.dart';
 import '../widgets/shop_ui.dart';
 
 const Color _kBg = Color(0xFFF7F9FD);
@@ -35,6 +36,8 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
   final Set<String> _openSubcategories = {'Men\'s T-Shirts'};
   bool _isLoading = true;
   String? _error;
+  int _lowStockCount = 0;
+  List<Map<String, dynamic>> _lowStockProducts = [];
 
   static const List<String> _periodLabels = ['Day', 'Week', 'Month', 'Year'];
 
@@ -102,6 +105,19 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
       final totalStock = products.fold<int>(
         0, (sum, p) => sum + ((p['quantity'] as num?)?.toInt() ?? 0));
       final totalSold = (report['sale_count'] as num?)?.toInt() ?? 0;
+      _lowStockCount = products
+          .where((p) {
+            final q = p['quantity'];
+            return q != null && (q as num) <= 5;
+          })
+          .length;
+      _lowStockProducts = products
+          .where((p) {
+            final q = p['quantity'];
+            return q != null && (q as num) <= 5;
+          })
+          .take(5)
+          .toList();
 
       _periodSnapshots = {
         'Day': _PeriodSnapshot(
@@ -414,17 +430,19 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               padding: const EdgeInsets.all(1),
               decoration: BoxDecoration(
                   color: _kPale, borderRadius: BorderRadius.circular(12)),
-              child: Row(
+child: Row(
+                mainAxisSize: MainAxisSize.max,
                 children: [
                   for (final label in _periodLabels)
-                    Expanded(
+                    FractionallySizedBox(
+                      widthFactor: 0.25,
                       child: _periodChip(
                         label,
                         selected: _period == label,
                         onTap: () {
-                        _period = label;
-                        _loadData(label);
-                      },
+                          _period = label;
+                          _loadData(label);
+                        },
                       ),
                     ),
                 ],
@@ -813,7 +831,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                   decoration: BoxDecoration(
                       color: _kSecondaryFixed,
                       borderRadius: BorderRadius.circular(20)),
-                  child: const Text('2 Alerts',
+                  child: Text('$_lowStockCount Alerts',
                       style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -828,7 +846,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               crossAxisCount: 2,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 2.6,
+              childAspectRatio: 1.8,
               children: [
                 if (_categories.isNotEmpty) ...[
                   _highlightCard(
@@ -876,7 +894,9 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                               fontSize: 11, color: _kOnSurfaceVariant)),
                       const Spacer(),
                       Expanded(
-                        child: Text('Medium / Black (12 sold)',
+                        child: Text(_categories.isNotEmpty
+                            ? '${_categories.first.sku} (${_categories.first.sold} sold)'
+                            : '—',
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 12,
@@ -893,7 +913,9 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                               fontSize: 11, color: _kOnSurfaceVariant)),
                       const Spacer(),
                       Expanded(
-                        child: Text('Med/Blk (18) & Lrg/Blk (17)',
+                        child: Text(_categories.isNotEmpty
+                            ? '${_categories.first.name} Bal: ${_categories.first.bal}'
+                            : '—',
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 11, color: _kText)),
@@ -916,7 +938,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
     required IconData icon,
     required Color subColor,
   }) => Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(color: _kPale, borderRadius: BorderRadius.circular(10)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -926,37 +948,40 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               children: [
                 Text(label.toUpperCase(),
                     style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 9,
                         fontWeight: FontWeight.w700,
                         color: _kOnSurfaceVariant,
                         letterSpacing: .3)),
                 const Spacer(),
                 Container(
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   decoration: BoxDecoration(
                       color: _kPrimary.withValues(alpha: .1),
                       borderRadius: BorderRadius.circular(4)),
                   alignment: Alignment.center,
-                  child: Icon(icon, size: 12, color: _kPrimary),
+                  child: Icon(icon, size: 10, color: _kPrimary),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 2),
             Text(value,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w700, color: _kText)),
-            const SizedBox(height: 2),
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w800, color: _kText)),
+            const SizedBox(height: 1),
             Row(
               children: [
-                Icon(icon, size: 12, color: subColor),
-                const SizedBox(width: 4),
-                Text(sub,
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: subColor)),
+                Icon(icon, size: 10, color: subColor),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: Text(sub,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: subColor)),
+                ),
               ],
             ),
           ],
@@ -984,8 +1009,21 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               ],
             ),
             const SizedBox(height: 10),
-            _alertItem(name: 'Large / White', left: 6, min: 8, out: false),
-            _alertItem(name: 'XL / Black', left: 0, min: 5, out: true),
+            if (_lowStockProducts.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'No products currently need restocking.',
+                  style: TextStyle(color: _kOnSurfaceVariant, fontSize: 12),
+                ),
+              )
+            else
+              ..._lowStockProducts.map((p) => _alertItem(
+                    name: (p['name'] as String? ?? 'Unknown').toString(),
+                    left: ((p['quantity'] as num?)?.toInt() ?? 0),
+                    min: stockAlertSettings.lowStockThreshold,
+                    out: ((p['quantity'] as num?)?.toInt() ?? 0) == 0,
+                  )),
           ],
         ),
       );
@@ -1055,11 +1093,17 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Clothing',
+                      Text(_categories.isNotEmpty
+                          ? _categories.first.name
+                          : 'Clothing',
                           style: TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.w700, color: _kText)),
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: _kText)),
                       const SizedBox(height: 1),
-                      const Text('Primary Retail Dept',
+                      Text(_categories.isNotEmpty
+                          ? _categories.first.sku
+                          : 'Primary Retail Dept',
                           style: TextStyle(
                               fontSize: 12, color: _kOnSurfaceVariant)),
                     ],
@@ -1068,11 +1112,17 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const Text('170 Left',
+                    Text(_categories.isNotEmpty
+                        ? '${_categories.first.bal} Left'
+                        : '170 Left',
                         style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700, color: _kPrimary)),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: _kPrimary)),
                     const SizedBox(height: 1),
-                    Text('Opening: 250',
+                    Text(_categories.isNotEmpty
+                        ? 'Opening: ${_categories.first.open}'
+                        : 'Opening: 250',
                         style: TextStyle(
                             fontSize: 11, color: _kOnSurfaceVariant)),
                   ],
@@ -1088,13 +1138,19 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                   Text('Movement:',
                       style: TextStyle(fontSize: 11, color: _kOnSurfaceVariant)),
                   const SizedBox(width: 8),
-                  const Text('Start: 250',
+                  Text(_categories.isNotEmpty
+                      ? 'Start: ${_categories.first.open}'
+                      : 'Start: 250',
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kText)),
                   const SizedBox(width: 10),
-                  const Text('Sold: −80',
+                  Text(_categories.isNotEmpty
+                      ? 'Sold: −${_categories.first.sold}'
+                      : 'Sold: −80',
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kError)),
                   const SizedBox(width: 10),
-                  const Text('Bal: 170',
+                  Text(_categories.isNotEmpty
+                      ? 'Bal: ${_categories.first.bal}'
+                      : 'Bal: 170',
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kPrimary)),
                 ],
               ),
@@ -1107,13 +1163,19 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               decoration: BoxDecoration(color: _kPrimary, borderRadius: BorderRadius.circular(8)),
               child: Row(
                 children: [
-                  const Text('Total Clothing',
+                  Text(_categories.isNotEmpty
+                      ? 'Total ${_categories.first.name}'
+                      : 'Total Clothing',
                       style: TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white)),
                   const Spacer(),
                   Row(
                     children: [
-                      const Text('Start: 250',
+                      Text(_categories.isNotEmpty
+                          ? 'Start: ${_categories.first.open}'
+                          : 'Start: 250',
                           style: TextStyle(
                               fontFamily: 'monospace',
                               fontSize: 11,
@@ -1122,7 +1184,9 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                       const Text('•',
                           style: TextStyle(fontSize: 11, color: Colors.white)),
                       const SizedBox(width: 6),
-                      const Text('Sold: 80',
+                      Text(_categories.isNotEmpty
+                          ? 'Sold: ${_categories.first.sold}'
+                          : 'Sold: 80',
                           style: TextStyle(
                               fontFamily: 'monospace',
                               fontSize: 11,
@@ -1131,7 +1195,9 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
                       const Text('•',
                           style: TextStyle(fontSize: 11, color: Colors.white)),
                       const SizedBox(width: 6),
-                      Text('Bal: 170',
+                      Text(_categories.isNotEmpty
+                          ? 'Bal: ${_categories.first.bal}'
+                          : 'Bal: 170',
                           style: const TextStyle(
                               fontFamily: 'monospace',
                               fontSize: 11,

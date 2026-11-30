@@ -17,10 +17,15 @@ import 'pages/settings_page.dart';
 import 'pages/shop_registration_page.dart';
 import 'pages/suppliers_page.dart';
 import 'pages/variant_stock_page.dart';
+import 'services/stock_alert_settings.dart';
 import 'services/urban7_branding.dart';
 import 'widgets/shop_ui.dart';
 
-void main() => runApp(const Urban7App());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await stockAlertSettings.load();
+  runApp(const Urban7App());
+}
 
 class Urban7App extends StatelessWidget {
   const Urban7App({super.key});
