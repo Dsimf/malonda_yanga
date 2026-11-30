@@ -453,16 +453,19 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(Icons.calendar_month, size: 16, color: _kPrimary),
-                const SizedBox(width: 6),
-                Text(_snapshot.label,
-                    style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: _kPrimary)),
-                const Spacer(),
+             Row(
+               children: [
+                 const Icon(Icons.calendar_month, size: 16, color: _kPrimary),
+                 const SizedBox(width: 6),
+                 Flexible(
+                   child: Text(_snapshot.label,
+                       overflow: TextOverflow.ellipsis,
+                       style: const TextStyle(
+                           fontSize: 16,
+                           fontWeight: FontWeight.w700,
+                           color: _kPrimary)),
+                 ),
+                 const Spacer(),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
@@ -1079,7 +1082,9 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
   // Category breakdown
   // -----------------------------------------------------------------------
 
-  Widget _buildCategoryBreakdown() => _section(
+  Widget _buildCategoryBreakdown() {
+    if (_categories.isEmpty) return const SizedBox.shrink();
+    return _section(
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1219,6 +1224,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage> {
           ],
         ),
       );
+  }
 
   Widget _subcategoryTile(_CategorySnapshot cat) => Column(
         children: [
