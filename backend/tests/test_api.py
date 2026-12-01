@@ -410,11 +410,12 @@ class ApiTests(unittest.TestCase):
             if path == "/rest/v1/sale_items":
                 self.assertEqual(
                     kwargs["params"]["select"],
-                    "sale_id,product_id,product_name,quantity,unit_price,unit_cost,"
-                    "variant_id,size,color",
+                    "id,sale_id,product_id,product_name,quantity,unit_price,"
+                    "unit_cost,variant_id,size,color",
                 )
                 return [
                     {
+                        "id": "sale-item-id",
                         "sale_id": "sale-id",
                         "product_id": PRODUCT_ID,
                         "product_name": "T-Shirt",
@@ -426,6 +427,8 @@ class ApiTests(unittest.TestCase):
                         "color": "Black",
                     }
                 ]
+            if path == "/rest/v1/sales_returns":
+                return []
             if path == "/rest/v1/products":
                 return [
                     {
@@ -455,6 +458,134 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(report["items"][0]["variant_id"], "variant-id")
         self.assertEqual(report["items"][0]["size"], "M")
         self.assertEqual(report["items"][0]["color"], "Black")
+
+    def test_reports_hide_only_fully_refunded_sales_from_sales_log(self) -> None:
+        sales = [
+            {
+                "id": "sale-fully-refunded",
+                "sold_at": "2026-11-09T08:00:00+00:00",
+                "total": 300,
+                "discount": 0,
+                "payment_method": "Cash",
+            },
+            {
+                "id": "sale-partially-refunded",
+                "sold_at": "2026-11-09T09:00:00+00:00",
+                "total": 200,
+                "discount": 0,
+                "payment_method": "Cash",
+            },
+        ]
+        sale_items = [
+            {
+                "id": "full-item-a",
+                "sale_id": "sale-fully-refunded",
+                "product_id": PRODUCT_ID,
+                "product_name": "T-Shirt",
+                "quantity": 2,
+                "unit_price": 100,
+                "unit_cost": 50,
+                "variant_id": None,
+                "size": "",
+                "color": "",
+            },
+            {
+                "id": "full-item-b",
+                "sale_id": "sale-fully-refunded",
+                "product_id": PRODUCT_ID,
+                "product_name": "T-Shirt",
+                "quantity": 1,
+                "unit_price": 100,
+                "unit_cost": 50,
+                "variant_id": None,
+                "size": "",
+                "color": "",
+            },
+            {
+                "id": "partial-item",
+                "sale_id": "sale-partially-refunded",
+                "product_id": PRODUCT_ID,
+                "product_name": "T-Shirt",
+                "quantity": 2,
+                "unit_price": 100,
+                "unit_cost": 50,
+                "variant_id": None,
+                "size": "",
+                "color": "",
+            },
+        ]
+
+        async def fake_request(method, path, **kwargs):
+            if path == "/rest/v1/shops":
+                return [SHOP]
+            if path == "/rest/v1/sales":
+                return sales
+            if path == "/rest/v1/sale_items":
+                return sale_items
+            if path == "/rest/v1/sales_returns":
+                self.assertEqual(
+                    kwargs["params"]["original_sale_id"],
+                    "in.(sale-fully-refunded,sale-partially-refunded)",
+                )
+                return [
+                    {"id": "return-1", "original_sale_id": "sale-fully-refunded"},
+                    {"id": "return-2", "original_sale_id": "sale-fully-refunded"},
+                    {
+                        "id": "return-partial",
+                        "original_sale_id": "sale-partially-refunded",
+                    },
+                ]
+            if path == "/rest/v1/sales_return_items":
+                return [
+                    {
+                        "original_sale_item_id": "full-item-a",
+                        "return_quantity": 1,
+                        "return_type": "refund",
+                    },
+                    {
+                        "original_sale_item_id": "full-item-a",
+                        "return_quantity": 1,
+                        "return_type": "refund",
+                    },
+                    {
+                        "original_sale_item_id": "full-item-b",
+                        "return_quantity": 1,
+                        "return_type": "refund",
+                    },
+                    {
+                        "original_sale_item_id": "partial-item",
+                        "return_quantity": 1,
+                        "return_type": "refund",
+                    },
+                ]
+            if path == "/rest/v1/products":
+                return [
+                    {
+                        "id": PRODUCT_ID,
+                        "name": "T-Shirt",
+                        "category": "Clothing",
+                        "sub_category": "T-Shirts",
+                        "quantity": 3,
+                    }
+                ]
+            if path == "/rest/v1/expenses":
+                return []
+            self.fail(f"Unexpected Supabase request: {method} {path}")
+
+        with patch.object(main, "supabase_request", side_effect=fake_request):
+            response = self.client.get(
+                "/reports",
+                params={"start_date": "2026-11-09", "end_date": "2026-11-09"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertEqual(
+            [sale["id"] for sale in report["sales"]],
+            ["sale-partially-refunded"],
+        )
+        self.assertEqual(report["sale_count"], 2)
+        self.assertEqual(report["total_sales"], 500)
 
     def test_inventory_stock_movements_are_shop_scoped_and_period_filtered(self) -> None:
         movements = [
@@ -510,6 +641,7 @@ class ApiTests(unittest.TestCase):
             if path == "/rest/v1/sale_items":
                 return [
                     {
+                        "id": "sale-item-id",
                         "sale_id": "sale-id",
                         "product_id": PRODUCT_ID,
                         "product_name": "T-Shirt",
@@ -518,6 +650,8 @@ class ApiTests(unittest.TestCase):
                         "unit_cost": 80,
                     }
                 ]
+            if path == "/rest/v1/sales_returns":
+                return []
             if path == "/rest/v1/products":
                 return [
                     {

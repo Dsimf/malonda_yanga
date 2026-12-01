@@ -822,7 +822,7 @@ void main() {
   testWidgets('return exchange retains the selected product size and variant', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -885,6 +885,25 @@ void main() {
                     'size': 'L',
                     'color': 'Red',
                     'stock': 1,
+                  },
+                ],
+              },
+              {
+                'id': 'color-only-product',
+                'name': 'Color Only Product',
+                'price': 400,
+                'variants': [
+                  {
+                    'id': 'variant-blue',
+                    'size': '',
+                    'color': 'Blue',
+                    'stock': 2,
+                  },
+                  {
+                    'id': 'variant-green',
+                    'size': '',
+                    'color': 'Green',
+                    'stock': 2,
                   },
                 ],
               },
@@ -1026,10 +1045,18 @@ void main() {
       tester.widget<ShopDropdown<String>>(find.byKey(colorKey)).value,
       'White',
     );
+    expect(
+      find.descendant(of: find.byKey(colorKey), matching: find.text('White')),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(sizeKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('S').last);
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byKey(sizeKey), matching: find.text('S')),
+      findsOneWidget,
+    );
     colorKey = const Key(
       'returnReplacementColorDropdown-sale-item-1-replacement-product-S',
     );
@@ -1049,6 +1076,29 @@ void main() {
     await tester.tap(find.text('White').last);
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text('Pick Product'));
+    await tester.tap(find.text('Pick Product'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Color Only Product'));
+    await tester.pumpAndSettle();
+
+    final colorOnlySizeKey = const Key(
+      'returnReplacementSizeDropdown-sale-item-1-color-only-product',
+    );
+    final colorOnlyColorKey = const Key(
+      'returnReplacementColorDropdown-sale-item-1-color-only-product-all',
+    );
+    expect(find.byKey(colorOnlySizeKey), findsNothing);
+    expect(find.byKey(colorOnlyColorKey), findsOneWidget);
+    await tester.tap(find.byKey(colorOnlyColorKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Green').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ShopDropdown<String>>(find.byKey(colorOnlyColorKey)).value,
+      'Green',
+    );
+
     await tester.ensureVisible(find.text('Continue to Confirm'));
     await tester.tap(find.text('Continue to Confirm'));
     await tester.pumpAndSettle();
@@ -1056,8 +1106,8 @@ void main() {
     await tester.tap(find.text('Process Return'));
     await tester.pumpAndSettle();
 
-    expect(exchangeRequest?['replacement_variant_id'], 'variant-m-white');
-    expect(exchangeRequest?['replacement_product_id'], 'replacement-product');
+    expect(exchangeRequest?['replacement_variant_id'], 'variant-green');
+    expect(exchangeRequest?['replacement_product_id'], 'color-only-product');
     expect(exchangeRequest?['return_item_id'], 'return-item-1');
     expect(tester.takeException(), isNull);
   });

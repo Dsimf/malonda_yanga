@@ -1540,28 +1540,38 @@ begin
     select * from public.sales_return_items where return_id = p_return_id
   loop
     -- Determine stock movement based on condition and destination
-    if v_item.stock_destination = 'available' and v_item.variant_id is not null then
+    if v_item.stock_destination = 'available' and v_item.product_id is not null then
       v_delta := v_item.return_quantity;
       v_movement_type := 'return_good';
       v_reason := 'Return to available stock: ' || v_return.return_reference;
-      update public.product_variants
-      set stock = stock + v_delta
-      where id = v_item.variant_id;
-    elsif v_item.stock_destination = 'inspection' and v_item.variant_id is not null then
+      update public.products
+      set quantity = quantity + v_delta
+      where id = v_item.product_id;
+      if v_item.variant_id is not null then
+        update public.product_variants
+        set stock = stock + v_delta
+        where id = v_item.variant_id;
+      end if;
+    elsif v_item.stock_destination = 'inspection' then
       v_delta := 0;
       v_movement_type := 'return_inspection';
       v_reason := 'Return to inspection: ' || v_return.return_reference;
-    elsif v_item.stock_destination = 'damaged' and v_item.variant_id is not null then
+    elsif v_item.stock_destination = 'damaged' then
       v_delta := 0;
       v_movement_type := 'return_damaged';
       v_reason := 'Return marked damaged: ' || v_return.return_reference;
-    elsif v_item.stock_destination = 'supplier_return' and v_item.variant_id is not null then
+    elsif v_item.stock_destination = 'supplier_return' and v_item.product_id is not null then
       v_delta := -v_item.return_quantity;
       v_movement_type := 'return_supplier';
       v_reason := 'Return to supplier: ' || v_return.return_reference;
-      update public.product_variants
-      set stock = stock + v_delta
-      where id = v_item.variant_id;
+      update public.products
+      set quantity = quantity + v_delta
+      where id = v_item.product_id;
+      if v_item.variant_id is not null then
+        update public.product_variants
+        set stock = stock + v_delta
+        where id = v_item.variant_id;
+      end if;
     else
       v_delta := 0;
       v_movement_type := 'return_other';

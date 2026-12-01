@@ -3083,12 +3083,44 @@ async def reports(
             token,
             params={
                 "select": (
-                    "sale_id,product_id,product_name,quantity,unit_price,unit_cost,"
-                    "variant_id,size,color"
+                    "id,sale_id,product_id,product_name,quantity,unit_price,"
+                    "unit_cost,variant_id,size,color"
                 ),
                 "sale_id": f"in.({','.join(sale_ids)})",
             },
         )
+    completed_returns: list[dict[str, Any]] = []
+    if sale_ids:
+        completed_returns = await _table(
+            "GET",
+            "sales_returns",
+            token,
+            params={
+                "select": "id,original_sale_id",
+                **shop_filter,
+                "status": "eq.completed",
+                "original_sale_id": f"in.({','.join(sale_ids)})",
+            },
+        )
+    refunded_quantity_by_item: dict[str, int] = {}
+    return_ids = [str(return_record["id"]) for return_record in completed_returns]
+    if return_ids:
+        returned_items = await _table(
+            "GET",
+            "sales_return_items",
+            token,
+            params={
+                "select": "original_sale_item_id,return_quantity,return_type",
+                "return_id": f"in.({','.join(return_ids)})",
+            },
+        )
+        for return_item in returned_items:
+            if return_item.get("return_type") == "refund":
+                item_id = str(return_item["original_sale_item_id"])
+                refunded_quantity_by_item[item_id] = (
+                    refunded_quantity_by_item.get(item_id, 0)
+                    + int(return_item["return_quantity"])
+                )
     products = await _table(
         "GET",
         "products",
@@ -3123,6 +3155,7 @@ async def reports(
     items_by_sale: dict[str, list[dict[str, Any]]] = {}
     for line in lines:
         items_by_sale.setdefault(str(line["sale_id"]), []).append(line)
+    sale_count = len(sales)
     sales = [
         {
             **sale,
@@ -3144,6 +3177,18 @@ async def reports(
             ],
         }
         for sale in sales
+    ]
+    fully_refunded_sales = set()
+    for sale in sales:
+        sale_items = items_by_sale.get(str(sale["id"]), [])
+        if sale_items and all(
+            refunded_quantity_by_item.get(str(line["id"]), 0)
+            >= int(line["quantity"])
+            for line in sale_items
+        ):
+            fully_refunded_sales.add(str(sale["id"]))
+    sales = [
+        sale for sale in sales if str(sale["id"]) not in fully_refunded_sales
     ]
 
     for line in lines:
@@ -3209,7 +3254,7 @@ async def reports(
         "total_expenses": total_expenses,
         "expense_breakdown": expense_by_category,
         "net_profit": round(gross_profit - total_expenses, 2),
-        "sale_count": len(sales),
+        "sale_count": sale_count,
         "payment_totals": payment_totals,
         "daily_totals": [
             {"date": day, "total": total}

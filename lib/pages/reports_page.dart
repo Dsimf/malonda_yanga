@@ -3831,9 +3831,8 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
     if (variants is! List) return [];
     return variants.whereType<Map<String, dynamic>>().where((variant) {
       final id = variant['id']?.toString().trim() ?? '';
-      final size = variant['size']?.toString().trim() ?? '';
       final stock = (variant['stock'] as num?)?.toInt() ?? 0;
-      return id.isNotEmpty && size.isNotEmpty && stock >= requiredQuantity;
+      return id.isNotEmpty && stock >= requiredQuantity;
     }).toList();
   }
 
@@ -3894,7 +3893,10 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
   void _selectReplacementColor(_ExchangeItemData exchangeData, String? color) {
     if (color == null) return;
     for (final variant in exchangeData.replacementVariants) {
-      if (variant['size']?.toString() == exchangeData.replacementSize &&
+      final selectedSize = exchangeData.replacementSize;
+      if ((selectedSize == null ||
+              selectedSize.isEmpty ||
+              variant['size']?.toString() == selectedSize) &&
           variant['color']?.toString() == color) {
         setState(() => _setReplacementVariant(exchangeData, variant));
         return;
@@ -4221,6 +4223,8 @@ class _ExchangeItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final selectedSize = exchangeData.replacementSize;
+    final hasSelectedSize = selectedSize?.isNotEmpty == true;
     final sizes = replacementVariants
         .map((variant) => variant['size']?.toString() ?? '')
         .where((size) => size.isNotEmpty)
@@ -4229,7 +4233,7 @@ class _ExchangeItemCard extends StatelessWidget {
     final colors = replacementVariants
         .where(
           (variant) =>
-              variant['size']?.toString() == exchangeData.replacementSize,
+              !hasSelectedSize || variant['size']?.toString() == selectedSize,
         )
         .map((variant) => variant['color']?.toString() ?? '')
         .where((color) => color.isNotEmpty)
@@ -4276,28 +4280,30 @@ class _ExchangeItemCard extends StatelessWidget {
               ),
               if (replacementVariants.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                ShopDropdown<String>(
-                  key: Key(
-                    'returnReplacementSizeDropdown-'
-                    '${returnItem.saleItemId}-${exchangeData.replacementProductId}',
+                if (sizes.isNotEmpty)
+                  ShopDropdown<String>(
+                    key: Key(
+                      'returnReplacementSizeDropdown-'
+                      '${returnItem.saleItemId}-'
+                      '${exchangeData.replacementProductId}',
+                    ),
+                    value: sizes.contains(exchangeData.replacementSize)
+                        ? exchangeData.replacementSize
+                        : null,
+                    label: 'Size',
+                    icon: Icons.straighten_rounded,
+                    options: sizes,
+                    display: (size) => size,
+                    onChanged: onSizeChanged,
                   ),
-                  value: sizes.contains(exchangeData.replacementSize)
-                      ? exchangeData.replacementSize
-                      : null,
-                  label: 'Size',
-                  icon: Icons.straighten_rounded,
-                  options: sizes,
-                  display: (size) => size,
-                  onChanged: onSizeChanged,
-                ),
                 if (colors.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  if (sizes.isNotEmpty) const SizedBox(height: 8),
                   ShopDropdown<String>(
                     key: Key(
                       'returnReplacementColorDropdown-'
                       '${returnItem.saleItemId}-'
                       '${exchangeData.replacementProductId}-'
-                      '${exchangeData.replacementSize}',
+                      '${hasSelectedSize ? selectedSize : 'all'}',
                     ),
                     value: colors.contains(exchangeData.replacementColor)
                         ? exchangeData.replacementColor
