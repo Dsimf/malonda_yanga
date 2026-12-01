@@ -4054,6 +4054,31 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
             ],
           ),
           const SizedBox(height: 8),
+          Material(
+            color: Colors.transparent,
+            child: CheckboxListTile(
+              key: Key('returnItemSelection-${data.saleItemId}'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: data.returnQuantity > 0,
+              title: const Text(
+                'Select for return or exchange',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+              ),
+              onChanged: (selected) {
+                if (selected == null) return;
+                widget.onChanged(
+                  data.copyWith(
+                    returnQuantity: selected
+                        ? (data.returnQuantity > 0 ? data.returnQuantity : 1)
+                        : 0,
+                  ),
+                );
+              },
+            ),
+          ),
           // Return quantity
           Row(
             children: [

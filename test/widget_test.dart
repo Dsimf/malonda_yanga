@@ -1214,9 +1214,17 @@ void main() {
 
     await tester.tap(find.text('Open return sheet'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.add_rounded).at(0));
+    tester
+        .widget<CheckboxListTile>(
+          find.byKey(const Key('returnItemSelection-sale-item-refund')),
+        )
+        .onChanged!(true);
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.add_rounded).at(1));
+    tester
+        .widget<CheckboxListTile>(
+          find.byKey(const Key('returnItemSelection-sale-item-credit')),
+        )
+        .onChanged!(true);
     await tester.pumpAndSettle();
 
     final itemDropdowns = tester
@@ -1229,6 +1237,7 @@ void main() {
     await tester.ensureVisible(find.text('Continue to Resolution'));
     await tester.tap(find.text('Continue to Resolution'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Store Credit').last);
     await tester.tap(find.text('Store Credit').last);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Continue to Confirm'));
@@ -1261,6 +1270,164 @@ void main() {
         'stock_destination': 'available',
       },
     ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('only selected sale items are included in an exchange', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic>? returnRequest;
+    Map<String, dynamic>? exchangeRequest;
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.url.path == '/products') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'replacement-product',
+                'name': 'Replacement Product',
+                'price': 250,
+                'quantity': 5,
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' && request.url.path == '/returns') {
+          returnRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'return_id': 'return-one',
+              'items': [
+                {
+                  'id': 'return-item-one',
+                  'original_sale_item_id': 'sale-item-one',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/returns/return-one/exchange') {
+          exchangeRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'status': 'processed'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/returns/return-one/complete') {
+          return http.Response(
+            jsonEncode({'status': 'complete'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => ReturnWorkflowDialog(
+                    sale: {'id': 'sale-two-items'},
+                    eligibility: {
+                      'items': [
+                        {
+                          'sale_item_id': 'sale-item-one',
+                          'product_name': 'Item to Exchange',
+                          'size': 'S',
+                          'color': 'Black',
+                          'original_quantity': 1,
+                          'eligible_quantity': 1,
+                          'unit_price': 200,
+                        },
+                        {
+                          'sale_item_id': 'sale-item-two',
+                          'product_name': 'Item to Keep',
+                          'size': 'M',
+                          'color': 'White',
+                          'original_quantity': 1,
+                          'eligible_quantity': 1,
+                          'unit_price': 300,
+                        },
+                      ],
+                    },
+                    onCompleted: () {},
+                  ),
+                ),
+                child: const Text('Open return sheet'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open return sheet'));
+    await tester.pumpAndSettle();
+    final selectedItemKey = const Key('returnItemSelection-sale-item-one');
+    final unselectedItemKey = const Key('returnItemSelection-sale-item-two');
+    await tester.tap(find.byKey(selectedItemKey));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CheckboxListTile>(find.byKey(selectedItemKey)).value,
+      isTrue,
+    );
+    expect(
+      tester.widget<CheckboxListTile>(find.byKey(unselectedItemKey)).value,
+      isFalse,
+    );
+
+    await tester.ensureVisible(find.text('Continue to Resolution'));
+    await tester.tap(find.text('Continue to Resolution'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Item to Exchange'), findsOneWidget);
+    expect(find.textContaining('Item to Keep'), findsNothing);
+    await tester.tap(find.text('Exchange').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pick Product'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Replacement Product'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Continue to Confirm'));
+    await tester.tap(find.text('Continue to Confirm'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Process Return'));
+    await tester.tap(find.text('Process Return'));
+    await tester.pumpAndSettle();
+
+    final submittedItems = returnRequest!['items'] as List;
+    expect(submittedItems, hasLength(1));
+    expect(
+      (submittedItems.single as Map)['original_sale_item_id'],
+      'sale-item-one',
+    );
+    expect((submittedItems.single as Map)['return_quantity'], 1);
+    expect(exchangeRequest?['return_item_id'], 'return-item-one');
+    expect(exchangeRequest?['replacement_product_id'], 'replacement-product');
     expect(tester.takeException(), isNull);
   });
 
