@@ -1427,7 +1427,7 @@ class _SalesLogCard extends StatefulWidget {
 
 class _SalesLogCardState extends State<_SalesLogCard> {
   bool _deleting = false;
-  bool _openingReturn = false;
+  String? _openingReturnSaleId;
 
   Future<void> _deleteSale(Map<String, dynamic> sale) async {
     final confirmed = await showDialog<bool>(
@@ -1475,7 +1475,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
       return;
     }
     
-    setState(() => _openingReturn = true);
+    setState(() => _openingReturnSaleId = sale['id'] as String);
     try {
       final eligibility = await ApiClient.getReturnEligibility(sale['id'] as String);
       if (!mounted) return;
@@ -1493,7 +1493,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
     } on ApiException catch (error) {
       if (mounted) showShopMessage(context, error.message);
     } finally {
-      if (mounted) setState(() => _openingReturn = false);
+      if (mounted) setState(() => _openingReturnSaleId = null);
     }
   }
 
@@ -1666,9 +1666,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                       'x$quantity',
                     ].join(' • ');
                   }
-                  return Row(
-                    children: [
-                  Container(
+                  final saleId = sale['id']?.toString() ?? '';
+                  final isOpeningReturn = _openingReturnSaleId == saleId;
+                  final leadingIcon = Container(
                     width: 40,
                     height: 40,
                     margin: const EdgeInsets.only(right: 10),
@@ -1684,77 +1684,82 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                       color: ShopColors.orange,
                       size: 20,
                     ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                     Text(
-                       '${sale['payment_method'] ?? 'Sale'} • '
-                       '${sale['sale_type'] ?? 'Walk-in'}',
-                       style: const TextStyle(
-                         color: ShopColors.text,
-                         fontSize: 11,
-                         fontWeight: FontWeight.w700,
-                       ),
-                     ),
-                     Text(
-                       customerName.isEmpty ? 'Walk-in Customer' : customerName,
-                       key: Key('saleCustomer${sale['id']}'),
-                       maxLines: 1,
-                       overflow: TextOverflow.ellipsis,
-                       style: const TextStyle(
-                         color: ShopColors.text,
-                         fontSize: 10,
-                         fontWeight: FontWeight.w600,
-                       ),
-                     ),
-                     Text(
-                       sale['sold_at']?.toString().substring(0, 16) ?? '',
-                       style: const TextStyle(
-                         color: ShopColors.muted,
-                         fontSize: 9,
-                       ),
-                     ),
-                        // What was sold: category › sub category • name • qty.
-                        for (final item in items)
-                          Text(
-                            itemLine(item),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: ShopColors.primaryContainer,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                            ),
+                  );
+                  final saleDetails = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${sale['payment_method'] ?? 'Sale'} • '
+                        '${sale['sale_type'] ?? 'Walk-in'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ShopColors.text,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        customerName.isEmpty ? 'Walk-in Customer' : customerName,
+                        key: Key('saleCustomer$saleId'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ShopColors.text,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        sale['sold_at']?.toString().substring(0, 16) ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ShopColors.muted,
+                          fontSize: 9,
+                        ),
+                      ),
+                      // What was sold: category › sub category • name • qty.
+                      for (final item in items)
+                        Text(
+                          itemLine(item),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: ShopColors.primaryContainer,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
                           ),
-                      ],
-                    ),
-                  ),
-                  Text(
+                        ),
+                    ],
+                  );
+                  final amount = Text(
                     'K${(sale['total'] as num?)?.toStringAsFixed(2) ?? '0'}',
                     style: const TextStyle(
                       color: ShopColors.text,
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    key: Key('viewSale${sale['id']}'),
+                  );
+                  final viewButton = IconButton(
+                    key: Key('viewSale$saleId'),
                     tooltip: 'View sale details',
-                    onPressed: _openingReturn ? null : () => _showSaleDetails(sale),
+                    onPressed: _openingReturnSaleId != null
+                        ? null
+                        : () => _showSaleDetails(sale),
                     icon: const Icon(
                       Icons.visibility_rounded,
                       color: ShopColors.primary,
                       size: 19,
                     ),
-                  ),
-                  IconButton(
-                    key: Key('returnSale${sale['id']}'),
+                  );
+                  final returnButton = IconButton(
+                    key: Key('returnSale$saleId'),
                     tooltip: 'Return / Exchange',
-                    onPressed: _openingReturn ? null : () => _openReturnWorkflow(sale),
-                    icon: _openingReturn
+                    onPressed: _openingReturnSaleId != null
+                        ? null
+                        : () => _openReturnWorkflow(sale),
+                    icon: isOpeningReturn
                         ? const SizedBox(
                             width: 19,
                             height: 19,
@@ -1765,9 +1770,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                             color: ShopColors.orange,
                             size: 19,
                           ),
-                  ),
-                  IconButton(
-                    key: Key('deleteSale${sale['id']}'),
+                  );
+                  final deleteButton = IconButton(
+                    key: Key('deleteSale$saleId'),
                     tooltip: 'Delete sale',
                     onPressed: _deleting ? null : () => _deleteSale(sale),
                     icon: _deleting
@@ -1781,7 +1786,38 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                             color: ShopColors.red,
                             size: 19,
                           ),
-                  ),
+                  );
+                  if (MediaQuery.sizeOf(context).width < 600) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            leadingIcon,
+                            Expanded(child: saleDetails),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            amount,
+                            const Spacer(),
+                            viewButton,
+                            returnButton,
+                            deleteButton,
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      leadingIcon,
+                      Expanded(child: saleDetails),
+                      amount,
+                      const SizedBox(width: 6),
+                      viewButton,
+                      returnButton,
+                      deleteButton,
                     ],
                   );
                 },
@@ -2993,9 +3029,16 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
             ],
           ),
           const SizedBox(height: 16),
-          if (_step == 1) _buildItemSelectionStep(),
-          if (_step == 2) _buildResolutionStep(),
-          if (_step == 3) _buildConfirmationStep(),
+          Flexible(
+            fit: FlexFit.loose,
+            child: SingleChildScrollView(
+              child: _step == 1
+                  ? _buildItemSelectionStep()
+                  : _step == 2
+                      ? _buildResolutionStep()
+                      : _buildConfirmationStep(),
+            ),
+          ),
         ],
       ),
     );
@@ -3756,8 +3799,10 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
               'other': 'Other',
             }[r] ?? r,
                    onChanged: (v) {
-                     if (v != null) widget.onChanged(data.copyWith(returnReason: v));
-                     if (v == 'other') _showReasonNoteDialog(data);
+                     if (v == null) return;
+                     final updated = data.copyWith(returnReason: v);
+                     widget.onChanged(updated);
+                     if (v == 'other') _showReasonNoteDialog(updated);
                    },
           ),
           if (data.returnReason == 'other' && data.returnReasonNote.isNotEmpty)
@@ -3782,8 +3827,18 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
                     'return_to_supplier': 'Return to Supplier',
                   }[c] ?? c,
                    onChanged: (v) {
-                     if (v != null) widget.onChanged(data.copyWith(itemCondition: v));
-                     _updateStockDestinationForCondition(data, v);
+                     if (v == null) return;
+                     const destinationByCondition = {
+                       'good': 'available',
+                       'needs_inspection': 'inspection',
+                       'damaged': 'damaged',
+                       'return_to_supplier': 'supplier_return',
+                     };
+                     widget.onChanged(data.copyWith(
+                       itemCondition: v,
+                       stockDestination:
+                           destinationByCondition[v] ?? data.stockDestination,
+                     ));
                    },
                 ),
               ),
@@ -3810,18 +3865,6 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
         ],
       ),
     );
-  }
-
-  void _updateStockDestinationForCondition(_ReturnItemData data, String? condition) {
-    if (condition == 'good') {
-      widget.onChanged(data.copyWith(stockDestination: 'available'));
-    } else if (condition == 'needs_inspection') {
-      widget.onChanged(data.copyWith(stockDestination: 'inspection'));
-    } else if (condition == 'damaged') {
-      widget.onChanged(data.copyWith(stockDestination: 'damaged'));
-    } else if (condition == 'return_to_supplier') {
-      widget.onChanged(data.copyWith(stockDestination: 'supplier_return'));
-    }
   }
 
   void _showReasonNoteDialog(_ReturnItemData data) {

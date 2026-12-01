@@ -415,8 +415,13 @@ void main() {
       ],
     };
 
-    for (final width in [320.0, 360.0, 390.0]) {
-      tester.view.physicalSize = Size(width, 844);
+    for (final size in [
+      const Size(320, 844),
+      const Size(360, 800),
+      const Size(360, 844),
+      const Size(390, 844),
+    ]) {
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       await tester.pumpWidget(
         MaterialApp(
@@ -447,6 +452,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Select Items to Return'), findsOneWidget);
+      final continueButton = find.text('Continue to Resolution');
+      await tester.ensureVisible(continueButton);
+      expect(
+        tester.getRect(continueButton).bottom,
+        lessThanOrEqualTo(size.height),
+      );
       expect(tester.takeException(), isNull);
       await tester.tap(find.byIcon(Icons.close_rounded).last);
       await tester.pumpAndSettle();
@@ -454,6 +465,357 @@ void main() {
 
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+  });
+
+  testWidgets('return action and loading state belong to the selected sale', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(580, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final sales = [
+      {
+        'id': 'sale-return-first',
+        'customer_name': 'Customer First',
+        'total': 450,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': [
+          {
+            'category': 'Sports',
+            'sub_category': 'Shorts',
+            'product_name': 'Running Shorts',
+            'quantity': 2,
+          },
+        ],
+      },
+      {
+        'id': 'sale-return-second',
+        'customer_name': 'Customer Second',
+        'total': 250,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': <Map<String, dynamic>>[],
+      },
+      {
+        'id': 'sale-return-layby',
+        'customer_name': 'Layby Customer',
+        'total': 100,
+        'layby_balance': 50,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Layby',
+        'sale_type': 'Layby',
+        'items': <Map<String, dynamic>>[],
+      },
+    ];
+    final eligibilityResponse = Completer<http.Response>();
+    final eligibilityPaths = <String>[];
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.url.path == '/reports') {
+          final response = await _mockApi(request);
+          final report = jsonDecode(response.body) as Map<String, dynamic>;
+          report['sales'] = sales;
+          report['total_sales'] = 800;
+          report['total_cost'] = 0;
+          report['gross_profit'] = 800;
+          report['net_profit'] = 800;
+          report['total_expenses'] = 0;
+          report['total_discounts'] = 0;
+          report['sale_count'] = 3;
+          return http.Response(
+            jsonEncode(report),
+            response.statusCode,
+            headers: response.headers,
+            request: request,
+          );
+        }
+        if (request.url.path == '/sales/sale-return-first/return-eligibility') {
+          eligibilityPaths.add(request.url.path);
+          return eligibilityResponse.future;
+        }
+        if (request.url.path ==
+            '/sales/sale-return-second/return-eligibility') {
+          eligibilityPaths.add(request.url.path);
+          return http.Response(
+            jsonEncode({
+              'items': [
+                {'eligible_quantity': 0},
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    await tester.pumpWidget(const MaterialApp(home: ReportsPage()));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Sales Log'), 300);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Customer First'), findsOneWidget);
+    expect(find.text('Sports › Shorts • Running Shorts • x2'), findsOneWidget);
+
+    final firstReturnKey = const Key('returnSalesale-return-first');
+    final secondReturnKey = const Key('returnSalesale-return-second');
+    final laybyReturnKey = const Key('returnSalesale-return-layby');
+    await tester.ensureVisible(find.byKey(firstReturnKey));
+    await tester.tap(find.byKey(firstReturnKey));
+    await tester.pump();
+
+    expect(eligibilityPaths, ['/sales/sale-return-first/return-eligibility']);
+    expect(
+      find.descendant(
+        of: find.byKey(firstReturnKey),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(secondReturnKey),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(secondReturnKey),
+        matching: find.byIcon(Icons.assignment_return_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    eligibilityResponse.complete(
+      http.Response(
+        jsonEncode({
+          'items': [
+            {
+              'sale_item_id': 'sale-item-first',
+              'product_name': 'Running Shorts',
+              'size': 'M',
+              'color': 'Black',
+              'original_quantity': 2,
+              'previously_returned': 0,
+              'eligible_quantity': 2,
+              'unit_price': 225,
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sale sale-return-first'), findsOneWidget);
+    expect(find.text('Sale sale-return-second'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.close_rounded).last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(secondReturnKey));
+    await tester.tap(find.byKey(secondReturnKey));
+    await tester.pumpAndSettle();
+    expect(eligibilityPaths, [
+      '/sales/sale-return-first/return-eligibility',
+      '/sales/sale-return-second/return-eligibility',
+    ]);
+    expect(
+      find.text('All items from this sale have already been returned.'),
+      findsOneWidget,
+    );
+    expect(find.text('Sale sale-return-second'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.ensureVisible(find.byKey(laybyReturnKey));
+    await tester.tap(find.byKey(laybyReturnKey));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Cannot return items from an unpaid layby.'),
+      findsOneWidget,
+    );
+    expect(eligibilityPaths, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('return refund completes with selected quantity and payment', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic>? returnRequest;
+    Map<String, dynamic>? refundRequest;
+    var completionRequests = 0;
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.method == 'POST' && request.url.path == '/returns') {
+          returnRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'return_id': 'return-refund-1',
+              'total_refund_amount': 450,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/returns/return-refund-1/refund') {
+          refundRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'status': 'processed'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/returns/return-refund-1/complete') {
+          completionRequests++;
+          return http.Response(
+            jsonEncode({'status': 'complete'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    var completed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (_) => ReturnWorkflowDialog(
+                    sale: {
+                      'id': 'sale-refund',
+                      'sold_at': DateTime.now().toIso8601String(),
+                      'customer_name': 'Refund Customer',
+                      'payment_method': 'Cash',
+                    },
+                    eligibility: {
+                      'items': [
+                        {
+                          'sale_item_id': 'sale-item-refund',
+                          'product_name': 'Original Shirt',
+                          'size': 'M',
+                          'color': 'Black',
+                          'original_quantity': 2,
+                          'previously_returned': 0,
+                          'eligible_quantity': 2,
+                          'unit_price': 450,
+                        },
+                      ],
+                    },
+                    onCompleted: () => completed = true,
+                  ),
+                ),
+                child: const Text('Open return sheet'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open return sheet'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.add_rounded).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsNWidgets(2));
+
+    final itemDropdowns = find.byType(ShopDropdown<String>);
+    tester.widget<ShopDropdown<String>>(itemDropdowns.at(0)).onChanged('other');
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Wrong garment ordered',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final returnDropdowns = find.byType(ShopDropdown<String>);
+    tester
+        .widget<ShopDropdown<String>>(returnDropdowns.at(1))
+        .onChanged('damaged');
+    await tester.pumpAndSettle();
+    final updatedReturnDropdowns = find.byType(ShopDropdown<String>);
+    expect(
+      tester.widget<ShopDropdown<String>>(updatedReturnDropdowns.at(0)).value,
+      'other',
+    );
+    expect(
+      tester.widget<ShopDropdown<String>>(updatedReturnDropdowns.at(1)).value,
+      'damaged',
+    );
+    expect(
+      tester.widget<ShopDropdown<String>>(updatedReturnDropdowns.at(2)).value,
+      'damaged',
+    );
+
+    await tester.ensureVisible(find.text('Continue to Resolution'));
+    await tester.tap(find.text('Continue to Resolution'));
+    await tester.pumpAndSettle();
+
+    final paymentDropdown = find.byType(DropdownButtonFormField<String>);
+    expect(paymentDropdown, findsOneWidget);
+    await tester.tap(paymentDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bank Transfer').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'REF-2026-001');
+    await tester.ensureVisible(find.text('Continue to Confirm'));
+    await tester.tap(find.text('Continue to Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm Return'), findsNWidgets(2));
+    expect(find.text('Refund Customer'), findsOneWidget);
+    expect(find.textContaining('Original Shirt'), findsOneWidget);
+    await tester.ensureVisible(find.text('Process Return'));
+    await tester.tap(find.text('Process Return'));
+    await tester.pumpAndSettle();
+
+    expect(returnRequest?['original_sale_id'], 'sale-refund');
+    expect(returnRequest?['return_type'], 'refund');
+    expect(returnRequest?['items'], [
+      {
+        'original_sale_item_id': 'sale-item-refund',
+        'return_quantity': 1,
+        'return_reason': 'other',
+        'return_reason_note': 'Wrong garment ordered',
+        'item_condition': 'damaged',
+        'stock_destination': 'damaged',
+      },
+    ]);
+    expect(refundRequest?['amount'], 450);
+    expect(refundRequest?['payment_method'], 'Bank Transfer');
+    expect(refundRequest?['payment_reference'], 'REF-2026-001');
+    expect(completionRequests, 1);
+    expect(completed, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('return exchange retains the selected product size and variant', (
