@@ -804,6 +804,7 @@ void main() {
       {
         'original_sale_item_id': 'sale-item-refund',
         'return_quantity': 1,
+        'return_type': 'refund',
         'return_reason': 'other',
         'return_reason_note': 'Wrong garment ordered',
         'item_condition': 'damaged',
@@ -821,7 +822,7 @@ void main() {
   testWidgets('return exchange retains the selected product size and variant', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -894,8 +895,19 @@ void main() {
           );
         }
         if (request.url.path == '/returns') {
+          final returnData = jsonDecode(request.body) as Map<String, dynamic>;
+          final returnItems = returnData['items'] as List;
           return http.Response(
-            jsonEncode({'return_id': 'return-1'}),
+            jsonEncode({
+              'return_id': 'return-1',
+              'items': [
+                {
+                  'id': 'return-item-1',
+                  'original_sale_item_id':
+                      (returnItems.first as Map)['original_sale_item_id'],
+                },
+              ],
+            }),
             200,
             headers: {'content-type': 'application/json'},
             request: request,
@@ -973,6 +985,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Exchange'));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     await tester.tap(find.text('Pick Product'));
     await tester.pumpAndSettle();
     expect(find.text('Out of Stock Product'), findsNothing);
@@ -1045,6 +1058,159 @@ void main() {
 
     expect(exchangeRequest?['replacement_variant_id'], 'variant-m-white');
     expect(exchangeRequest?['replacement_product_id'], 'replacement-product');
+    expect(exchangeRequest?['return_item_id'], 'return-item-1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('return resolution is selected independently per item', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic>? returnRequest;
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.method == 'POST' && request.url.path == '/returns') {
+          returnRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'return_id': 'return-mixed',
+              'total_refund_amount': 100,
+              'items': [
+                {
+                  'id': 'return-item-refund',
+                  'original_sale_item_id': 'sale-item-refund',
+                },
+                {
+                  'id': 'return-item-credit',
+                  'original_sale_item_id': 'sale-item-credit',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/returns/return-mixed/refund') {
+          return http.Response(
+            jsonEncode({'status': 'refund_processed'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/returns/return-mixed/complete') {
+          return http.Response(
+            jsonEncode({'status': 'complete'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => ReturnWorkflowDialog(
+                    sale: {'id': 'sale-mixed'},
+                    eligibility: {
+                      'items': [
+                        {
+                          'sale_item_id': 'sale-item-refund',
+                          'product_name': 'Refund Shirt',
+                          'size': 'S',
+                          'color': 'Black',
+                          'original_quantity': 1,
+                          'eligible_quantity': 1,
+                          'unit_price': 100,
+                        },
+                        {
+                          'sale_item_id': 'sale-item-credit',
+                          'product_name': 'Credit Shirt',
+                          'size': 'M',
+                          'color': 'White',
+                          'original_quantity': 1,
+                          'eligible_quantity': 1,
+                          'unit_price': 200,
+                        },
+                      ],
+                    },
+                    onCompleted: () {},
+                  ),
+                ),
+                child: const Text('Open return sheet'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open return sheet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.add_rounded).at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.add_rounded).at(1));
+    await tester.pumpAndSettle();
+
+    final itemDropdowns = tester
+        .widgetList<ShopDropdown<String>>(find.byType(ShopDropdown<String>))
+        .toList();
+    itemDropdowns[0].onChanged('wrong_size');
+    itemDropdowns[3].onChanged('wrong_colour');
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Continue to Resolution'));
+    await tester.tap(find.text('Continue to Resolution'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Store Credit').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Continue to Confirm'));
+    await tester.tap(find.text('Continue to Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('MIXED'), findsOneWidget);
+    await tester.ensureVisible(find.text('Process Return'));
+    await tester.tap(find.text('Process Return'));
+    await tester.pumpAndSettle();
+
+    expect(returnRequest?['return_type'], 'mixed');
+    expect(returnRequest?['items'], [
+      {
+        'original_sale_item_id': 'sale-item-refund',
+        'return_quantity': 1,
+        'return_type': 'refund',
+        'return_reason': 'wrong_size',
+        'return_reason_note': '',
+        'item_condition': 'good',
+        'stock_destination': 'available',
+      },
+      {
+        'original_sale_item_id': 'sale-item-credit',
+        'return_quantity': 1,
+        'return_type': 'store_credit',
+        'return_reason': 'wrong_colour',
+        'return_reason_note': '',
+        'item_condition': 'good',
+        'stock_destination': 'available',
+      },
+    ]);
     expect(tester.takeException(), isNull);
   });
 

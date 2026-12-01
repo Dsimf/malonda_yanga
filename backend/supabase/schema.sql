@@ -1130,7 +1130,7 @@ create table if not exists public.sales_returns (
   return_reference text not null unique,
   customer_name text not null default '',
   customer_phone text not null default '',
-  return_type text not null check (return_type in ('refund', 'exchange', 'store_credit')),
+  return_type text not null check (return_type in ('refund', 'exchange', 'store_credit', 'mixed')),
   status text not null default 'pending' check (status in ('pending', 'completed', 'failed', 'cancelled')),
   total_refund_amount numeric(12, 2) not null default 0 check (total_refund_amount >= 0),
   total_exchange_amount numeric(12, 2) not null default 0 check (total_exchange_amount >= 0),
@@ -1162,6 +1162,7 @@ create table if not exists public.sales_return_items (
   original_quantity integer not null check (original_quantity > 0),
   previously_returned_quantity integer not null default 0 check (previously_returned_quantity >= 0),
   return_quantity integer not null check (return_quantity > 0),
+  return_type text not null check (return_type in ('refund', 'exchange', 'store_credit')),
   unit_price numeric(12, 2) not null check (unit_price >= 0),
   line_refund_amount numeric(12, 2) not null default 0,
   return_reason text not null check (return_reason in (
@@ -1181,6 +1182,29 @@ create index if not exists sales_return_items_return_idx on public.sales_return_
 create index if not exists sales_return_items_original_item_idx on public.sales_return_items (original_sale_item_id);
 
 alter table public.sales_return_items enable row level security;
+
+-- Add per-item resolution support to existing installations.
+alter table public.sales_returns
+  drop constraint if exists sales_returns_return_type_check;
+alter table public.sales_returns
+  add constraint sales_returns_return_type_check
+  check (return_type in ('refund', 'exchange', 'store_credit', 'mixed'));
+
+alter table public.sales_return_items
+  add column if not exists return_type text;
+update public.sales_return_items item
+set return_type = sales_returns.return_type
+from public.sales_returns
+where item.return_id = sales_returns.id
+  and item.return_type is null
+  and sales_returns.return_type in ('refund', 'exchange', 'store_credit');
+alter table public.sales_return_items
+  alter column return_type set not null;
+alter table public.sales_return_items
+  drop constraint if exists sales_return_items_return_type_check;
+alter table public.sales_return_items
+  add constraint sales_return_items_return_type_check
+  check (return_type in ('refund', 'exchange', 'store_credit'));
 
 -- Refund payment details for each return
 create table if not exists public.return_refunds (

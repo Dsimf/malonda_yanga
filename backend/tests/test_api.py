@@ -307,6 +307,92 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(response.json()["deleted"])
         self.assertEqual(restored["quantity"], 8)
 
+    def test_create_return_persists_each_item_resolution_and_totals(self) -> None:
+        created_return: dict = {}
+        created_items: list[dict] = []
+        refund_data: dict = {}
+
+        async def fake_request(method, path, **kwargs):
+            if path == "/rest/v1/shops":
+                return [SHOP]
+            if path == "/rest/v1/sales":
+                return [
+                    {
+                        "id": "sale-id",
+                        "customer_name": "Customer",
+                        "customer_phone": "",
+                    }
+                ]
+            if path == "/rest/v1/rpc/get_return_eligibility":
+                return [
+                    {
+                        "sale_item_id": "sale-item-refund",
+                        "eligible_quantity": 1,
+                        "unit_price": 100,
+                    },
+                    {
+                        "sale_item_id": "sale-item-credit",
+                        "eligible_quantity": 1,
+                        "unit_price": 200,
+                    },
+                ]
+            if path == "/rest/v1/rpc/generate_return_reference":
+                return "RET-001"
+            if path == "/rest/v1/sales_returns":
+                created_return.update(kwargs["body"])
+                return [{"id": "return-id", **kwargs["body"]}]
+            if path == "/rest/v1/sales_return_items":
+                created_items.extend(kwargs["body"])
+                return [
+                    {"id": f"return-item-{index}", **item}
+                    for index, item in enumerate(kwargs["body"], start=1)
+                ]
+            if path == "/rest/v1/return_refunds":
+                refund_data.update(kwargs["body"])
+                return [{"id": "refund-id", **kwargs["body"]}]
+            self.fail(f"Unexpected Supabase request: {method} {path}")
+
+        with patch.object(main, "supabase_request", side_effect=fake_request):
+            response = self.client.post(
+                "/returns",
+                json={
+                    "original_sale_id": "sale-id",
+                    "return_type": "mixed",
+                    "items": [
+                        {
+                            "original_sale_item_id": "sale-item-refund",
+                            "return_quantity": 1,
+                            "return_type": "refund",
+                            "return_reason": "wrong_size",
+                            "item_condition": "good",
+                            "stock_destination": "available",
+                        },
+                        {
+                            "original_sale_item_id": "sale-item-credit",
+                            "return_quantity": 1,
+                            "return_type": "store_credit",
+                            "return_reason": "changed_mind",
+                            "item_condition": "good",
+                            "stock_destination": "available",
+                        },
+                    ],
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["return_type"], "mixed")
+        self.assertEqual(response.json()["total_refund_amount"], "100")
+        self.assertEqual(response.json()["store_credit_amount"], "200")
+        self.assertEqual(response.json()["items"][0]["id"], "return-item-1")
+        self.assertEqual(created_return["return_type"], "mixed")
+        self.assertEqual(
+            [item["return_type"] for item in created_items],
+            ["refund", "store_credit"],
+        )
+        self.assertEqual(created_items[0]["line_refund_amount"], "100")
+        self.assertEqual(created_items[1]["line_refund_amount"], "0")
+        self.assertEqual(refund_data["amount"], "100")
+
     def test_reports_aggregate_selected_shop_sales_and_cost(self) -> None:
         async def fake_request(method, path, **kwargs):
             if path == "/rest/v1/shops":

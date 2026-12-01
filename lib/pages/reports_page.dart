@@ -145,9 +145,7 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
         _report = {
           ...report,
           'sales': (report['sales'] as List)
-              .where(
-                (sale) => sale is! Map || sale['id']?.toString() != saleId,
-              )
+              .where((sale) => sale is! Map || sale['id']?.toString() != saleId)
               .toList(),
         };
       });
@@ -322,99 +320,95 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
   }
 
   Widget _buildBody() => ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
-              children: [
-                if (!widget.embedded) ...[
-                  const _ReportsModeSwitcher(),
-                  const SizedBox(height: 10),
-                ],
-                _PeriodSelector(
-                  selected: _period,
-                  onSelected: _selectPeriod,
-                  role: ApiClient.role,
-                ),
-                if (_period == 'Custom') ...[
-                  const SizedBox(height: 8),
-                  _CustomDateRangeCard(
-                    dateRange: _dateRange,
-                    onSelectRange: _selectDateRange,
-                    onPresetSelected: _selectPreset,
-                    onReset: _resetDateRange,
-                  ),
-                ],
-                const SizedBox(height: 10),
-                if (_errorMessage != null)
-                  Text(
-                    'Could not load reports: $_errorMessage',
-                    style: const TextStyle(color: ShopColors.red, fontSize: 12),
-                  ),
-                if (_loading) const LinearProgressIndicator(),
-                _SummaryCard(
-                  period: _period,
-                  report: _report ?? const {},
-                  role: ApiClient.role,
-                ),
-                const SizedBox(height: 11),
-                _ProfitLossCard(report: _report ?? const {}),
-                const SizedBox(height: 11),
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+    children: [
+      if (!widget.embedded) ...[
+        const _ReportsModeSwitcher(),
+        const SizedBox(height: 10),
+      ],
+      _PeriodSelector(
+        selected: _period,
+        onSelected: _selectPeriod,
+        role: ApiClient.role,
+      ),
+      if (_period == 'Custom') ...[
+        const SizedBox(height: 8),
+        _CustomDateRangeCard(
+          dateRange: _dateRange,
+          onSelectRange: _selectDateRange,
+          onPresetSelected: _selectPreset,
+          onReset: _resetDateRange,
+        ),
+      ],
+      const SizedBox(height: 10),
+      if (_errorMessage != null)
+        Text(
+          'Could not load reports: $_errorMessage',
+          style: const TextStyle(color: ShopColors.red, fontSize: 12),
+        ),
+      if (_loading) const LinearProgressIndicator(),
+      _SummaryCard(
+        period: _period,
+        report: _report ?? const {},
+        role: ApiClient.role,
+      ),
+      const SizedBox(height: 11),
+      _ProfitLossCard(report: _report ?? const {}),
+      const SizedBox(height: 11),
 
-                _SalesChartCard(days: _dailySales),
-                const SizedBox(height: 11),
-                _SalesLogCard(
-                  sales: _report?['sales'] is List
-                      ? (_report!['sales'] as List)
-                            .whereType<Map<String, dynamic>>()
-                            .toList()
-                      : const <Map<String, dynamic>>[],
-                  onDeleted: _loadReport,
-                  onSaleDeleted: _onSaleDeleted,
-                ),
-                const SizedBox(height: 11),
-                _ProductsSoldCard(
-                  selectedCategory: _selectedCategory,
-                  categories: _categories,
-                  reportProducts: _topProducts,
-                  onCategorySelected: (category) =>
-                      setState(() => _selectedCategory = category),
-                  onViewInventory: () =>
-                      Navigator.pushNamed(context, '/inventory'),
-                ),
-                const SizedBox(height: 11),
-                _PaymentDistributionCard(totals: _paymentTotals),
-                const SizedBox(height: 14),
-                if (ApiClient.role != 'employee') ...[
-                  SizedBox(
-                    height: 53,
-                    child: FilledButton.icon(
-                      onPressed: _exportReport,
-                      icon: const Icon(Icons.download_rounded, size: 20),
-                      label: const Text(
-                        'Export Report (CSV / Excel)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15,
-                        ),
-                      ),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: ShopColors.orange,
-                        foregroundColor: Colors.white,
-                        elevation: 3,
-                        shadowColor: ShopColors.orange.withValues(alpha: .25),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(13),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 7),
-                  const Center(
-                    child: Text(
-                      'Exported CSV files open in spreadsheet apps.',
-                      style: TextStyle(color: ShopColors.muted, fontSize: 10),
-                    ),
-                  ),
-                ],
-              ],
+      _SalesChartCard(days: _dailySales),
+      const SizedBox(height: 11),
+      _SalesLogCard(
+        sales: _report?['sales'] is List
+            ? (_report!['sales'] as List)
+                  .whereType<Map<String, dynamic>>()
+                  .toList()
+            : const <Map<String, dynamic>>[],
+        onDeleted: _loadReport,
+        onSaleDeleted: _onSaleDeleted,
+      ),
+      const SizedBox(height: 11),
+      _ProductsSoldCard(
+        selectedCategory: _selectedCategory,
+        categories: _categories,
+        reportProducts: _topProducts,
+        onCategorySelected: (category) =>
+            setState(() => _selectedCategory = category),
+        onViewInventory: () => Navigator.pushNamed(context, '/inventory'),
+      ),
+      const SizedBox(height: 11),
+      _PaymentDistributionCard(totals: _paymentTotals),
+      const SizedBox(height: 14),
+      if (ApiClient.role != 'employee') ...[
+        SizedBox(
+          height: 53,
+          child: FilledButton.icon(
+            onPressed: _exportReport,
+            icon: const Icon(Icons.download_rounded, size: 20),
+            label: const Text(
+              'Export Report (CSV / Excel)',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: ShopColors.orange,
+              foregroundColor: Colors.white,
+              elevation: 3,
+              shadowColor: ShopColors.orange.withValues(alpha: .25),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(13),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 7),
+        const Center(
+          child: Text(
+            'Exported CSV files open in spreadsheet apps.',
+            style: TextStyle(color: ShopColors.muted, fontSize: 10),
+          ),
+        ),
+      ],
+    ],
   );
 }
 
@@ -465,7 +459,11 @@ class _ReportsModeSwitcher extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 17, color: selected ? Colors.white : ShopColors.muted),
+          Icon(
+            icon,
+            size: 17,
+            color: selected ? Colors.white : ShopColors.muted,
+          ),
           const SizedBox(width: 6),
           Flexible(
             child: FittedBox(
@@ -1474,21 +1472,29 @@ class _SalesLogCardState extends State<_SalesLogCard> {
       showShopMessage(context, 'Cannot return items from an unpaid layby.');
       return;
     }
-    
+
     setState(() => _openingReturnSaleId = sale['id'] as String);
     try {
-      final eligibility = await ApiClient.getReturnEligibility(sale['id'] as String);
+      final eligibility = await ApiClient.getReturnEligibility(
+        sale['id'] as String,
+      );
       if (!mounted) return;
-      
+
       // Check if there are any eligible items
-      final items = (eligibility['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-      final hasEligible = items.any((item) => (item['eligible_quantity'] as int? ?? 0) > 0);
-      
+      final items =
+          (eligibility['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      final hasEligible = items.any(
+        (item) => (item['eligible_quantity'] as int? ?? 0) > 0,
+      );
+
       if (!hasEligible) {
-        showShopMessage(context, 'All items from this sale have already been returned.');
+        showShopMessage(
+          context,
+          'All items from this sale have already been returned.',
+        );
         return;
       }
-      
+
       _showReturnDialog(sale, eligibility);
     } on ApiException catch (error) {
       if (mounted) showShopMessage(context, error.message);
@@ -1498,11 +1504,12 @@ class _SalesLogCardState extends State<_SalesLogCard> {
   }
 
   void _showSaleDetails(Map<String, dynamic> sale) {
-    final items = (sale['items'] as List<dynamic>?)
+    final items =
+        (sale['items'] as List<dynamic>?)
             ?.whereType<Map<String, dynamic>>()
             .toList() ??
         const <Map<String, dynamic>>[];
-    
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1519,35 +1526,64 @@ class _SalesLogCardState extends State<_SalesLogCard> {
           children: [
             Row(
               children: [
-                const Icon(Icons.receipt_long_rounded, color: ShopColors.primary),
+                const Icon(
+                  Icons.receipt_long_rounded,
+                  color: ShopColors.primary,
+                ),
                 const SizedBox(width: 8),
                 const Expanded(
-                  child: Text('Sale Details',
-                      style: TextStyle(
-                          color: ShopColors.text,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800)),
+                  child: Text(
+                    'Sale Details',
+                    style: TextStyle(
+                      color: ShopColors.text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
                 IconButton(
                   onPressed: () => Navigator.pop(sheetContext),
-                  icon: const Icon(Icons.close_rounded, color: ShopColors.muted),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    color: ShopColors.muted,
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
             _DetailRow(label: 'Reference', value: sale['id']?.toString() ?? ''),
-            _DetailRow(label: 'Date', value: sale['sold_at']?.toString().substring(0, 16) ?? ''),
+            _DetailRow(
+              label: 'Date',
+              value: sale['sold_at']?.toString().substring(0, 16) ?? '',
+            ),
             _DetailRow(label: 'Payment', value: sale['payment_method'] ?? ''),
             _DetailRow(label: 'Type', value: sale['sale_type'] ?? 'Walk-in'),
-            _DetailRow(label: 'Customer', value: sale['customer_name']?.isNotEmpty == true ? sale['customer_name'] : 'Walk-in Customer'),
+            _DetailRow(
+              label: 'Customer',
+              value: sale['customer_name']?.isNotEmpty == true
+                  ? sale['customer_name']
+                  : 'Walk-in Customer',
+            ),
             if (sale['customer_phone']?.isNotEmpty == true)
               _DetailRow(label: 'Phone', value: sale['customer_phone']),
-            _DetailRow(label: 'Total', value: 'K${(sale['total'] as num?)?.toStringAsFixed(2) ?? '0'}'),
+            _DetailRow(
+              label: 'Total',
+              value: 'K${(sale['total'] as num?)?.toStringAsFixed(2) ?? '0'}',
+            ),
             const SizedBox(height: 12),
-            const Text('Items', style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700)),
+            const Text(
+              'Items',
+              style: TextStyle(
+                color: ShopColors.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             const SizedBox(height: 8),
             ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetContext).size.height * 0.3),
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(sheetContext).size.height * 0.3,
+              ),
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: items.length,
@@ -1555,8 +1591,11 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                 itemBuilder: (_, index) {
                   final item = items[index];
                   final categoryName = '${item['category'] ?? ''}'.trim();
-                  final subCategoryName = '${item['sub_category'] ?? ''}'.trim();
-                  final categoryLine = subCategoryName.isEmpty ? categoryName : '$categoryName › $subCategoryName';
+                  final subCategoryName = '${item['sub_category'] ?? ''}'
+                      .trim();
+                  final categoryLine = subCategoryName.isEmpty
+                      ? categoryName
+                      : '$categoryName › $subCategoryName';
                   final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
                   final name = '${item['product_name'] ?? ''}'.trim();
                   return Padding(
@@ -1565,10 +1604,29 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (categoryLine.isNotEmpty)
-                          Text(categoryLine, style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
-                        Text(name.isNotEmpty ? name : 'Unknown Product', style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w600)),
-                        Text('Qty: $quantity  •  Unit: K${(item['unit_price'] as num?)?.toStringAsFixed(2) ?? '0'}',
-                            style: const TextStyle(color: ShopColors.primaryContainer, fontSize: 10, fontWeight: FontWeight.w600)),
+                          Text(
+                            categoryLine,
+                            style: const TextStyle(
+                              color: ShopColors.muted,
+                              fontSize: 10,
+                            ),
+                          ),
+                        Text(
+                          name.isNotEmpty ? name : 'Unknown Product',
+                          style: const TextStyle(
+                            color: ShopColors.text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          'Qty: $quantity  •  Unit: K${(item['unit_price'] as num?)?.toStringAsFixed(2) ?? '0'}',
+                          style: const TextStyle(
+                            color: ShopColors.primaryContainer,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ],
                     ),
                   );
@@ -1582,7 +1640,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                 onPressed: () => Navigator.pop(sheetContext),
                 style: FilledButton.styleFrom(
                   backgroundColor: ShopColors.primary,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
                 ),
                 child: const Text('Close'),
               ),
@@ -1593,7 +1653,10 @@ class _SalesLogCardState extends State<_SalesLogCard> {
     );
   }
 
-  void _showReturnDialog(Map<String, dynamic> sale, Map<String, dynamic> eligibility) {
+  void _showReturnDialog(
+    Map<String, dynamic> sale,
+    Map<String, dynamic> eligibility,
+  ) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1645,12 +1708,14 @@ class _SalesLogCardState extends State<_SalesLogCard> {
               ),
               child: Builder(
                 builder: (context) {
-                  final items = (sale['items'] as List<dynamic>?)
+                  final items =
+                      (sale['items'] as List<dynamic>?)
                           ?.whereType<Map<String, dynamic>>()
                           .toList() ??
                       const <Map<String, dynamic>>[];
-                  final customerName =
-                      (sale['customer_name'] ?? '').toString().trim();
+                  final customerName = (sale['customer_name'] ?? '')
+                      .toString()
+                      .trim();
                   String itemLine(Map<String, dynamic> item) {
                     final categoryName = '${item['category'] ?? ''}'.trim();
                     final subCategoryName = '${item['sub_category'] ?? ''}'
@@ -1666,6 +1731,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                       'x$quantity',
                     ].join(' • ');
                   }
+
                   final saleId = sale['id']?.toString() ?? '';
                   final isOpeningReturn = _openingReturnSaleId == saleId;
                   final leadingIcon = Container(
@@ -1700,7 +1766,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                         ),
                       ),
                       Text(
-                        customerName.isEmpty ? 'Walk-in Customer' : customerName,
+                        customerName.isEmpty
+                            ? 'Walk-in Customer'
+                            : customerName,
                         key: Key('saleCustomer$saleId'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -2100,7 +2168,8 @@ class _ProductSale {
 
   factory _ProductSale.fromJson(Map<String, dynamic> json, int rank) {
     final category = (json['category'] as String? ?? '').trim();
-    final icon = category.toLowerCase().contains('shoe') ||
+    final icon =
+        category.toLowerCase().contains('shoe') ||
             category.toLowerCase().contains('footwear')
         ? Icons.directions_run_rounded
         : category.toLowerCase().contains('jean') ||
@@ -2737,8 +2806,7 @@ class _InventorySummaryCardState extends State<_InventorySummaryCard> {
   int _qty(Map<String, dynamic> p) => (p['quantity'] as num?)?.toInt() ?? 0;
   double _price(Map<String, dynamic> p) =>
       (p['price'] as num?)?.toDouble() ?? 0;
-  double _cost(Map<String, dynamic> p) =>
-      (p['cost'] as num?)?.toDouble() ?? 0;
+  double _cost(Map<String, dynamic> p) => (p['cost'] as num?)?.toDouble() ?? 0;
 
   @override
   Widget build(BuildContext context) {
@@ -2905,13 +2973,21 @@ class _DetailRow extends StatelessWidget {
           width: 80,
           child: Text(
             label,
-            style: const TextStyle(color: ShopColors.muted, fontSize: 11, fontWeight: FontWeight.w600),
+            style: const TextStyle(
+              color: ShopColors.muted,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
         Expanded(
           child: Text(
             value,
-            style: const TextStyle(color: ShopColors.text, fontSize: 11, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              color: ShopColors.text,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -2943,22 +3019,24 @@ class ReturnWorkflowDialog extends StatefulWidget {
 class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
   int _step = 1;
   bool _processing = false;
-  
+
   // Step 1: Item selection
   final Map<String, _ReturnItemData> _itemData = {};
-  String _returnType = 'refund'; // refund, exchange, store_credit
-  
+  final Map<String, String> _itemResolutions = {};
+
   // Step 2: Resolution details
   String _refundPaymentMethod = 'Cash';
   String _refundReference = '';
-  
+
   // Step 2: Exchange details
   final Map<String, _ExchangeItemData> _exchangeData = {};
-  
+
   @override
   void initState() {
     super.initState();
-    final items = (widget.eligibility['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final items =
+        (widget.eligibility['items'] as List?)?.cast<Map<String, dynamic>>() ??
+        [];
     for (final item in items) {
       final eligibleQty = item['eligible_quantity'] as int? ?? 0;
       if (eligibleQty > 0) {
@@ -2979,6 +3057,7 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
           itemCondition: 'good',
           stockDestination: 'available',
         );
+        _itemResolutions[item['sale_item_id'] as String] = 'refund';
         _exchangeData[item['sale_item_id'] as String] = _ExchangeItemData();
       }
     }
@@ -2992,7 +3071,10 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       padding: EdgeInsets.fromLTRB(
-        16, 14, 16, MediaQuery.of(context).viewInsets.bottom + 24,
+        16,
+        14,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 24,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3000,16 +3082,28 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
         children: [
           Row(
             children: [
-              Icon(_step == 1 ? Icons.assignment_return_rounded : _step == 2 ? Icons.payment_rounded : Icons.check_circle_rounded,
-                  color: ShopColors.primary),
+              Icon(
+                _step == 1
+                    ? Icons.assignment_return_rounded
+                    : _step == 2
+                    ? Icons.payment_rounded
+                    : Icons.check_circle_rounded,
+                color: ShopColors.primary,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _step == 1 ? 'Select Items to Return' : _step == 2 ? 'Resolution Details' : 'Confirm Return',
+                  _step == 1
+                      ? 'Select Items to Return'
+                      : _step == 2
+                      ? 'Resolution Details'
+                      : 'Confirm Return',
                   style: const TextStyle(
-                      color: ShopColors.text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800)),
+                    color: ShopColors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
               IconButton(
                 onPressed: _processing ? null : () => Navigator.pop(context),
@@ -3023,7 +3117,11 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
             children: [
               _StepIndicator(number: 1, label: 'Items', active: _step >= 1),
               _StepConnector(active: _step >= 2),
-              _StepIndicator(number: 2, label: 'Resolution', active: _step >= 2),
+              _StepIndicator(
+                number: 2,
+                label: 'Resolution',
+                active: _step >= 2,
+              ),
               _StepConnector(active: _step >= 3),
               _StepIndicator(number: 3, label: 'Confirm', active: _step >= 3),
             ],
@@ -3035,8 +3133,8 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
               child: _step == 1
                   ? _buildItemSelectionStep()
                   : _step == 2
-                      ? _buildResolutionStep()
-                      : _buildConfirmationStep(),
+                  ? _buildResolutionStep()
+                  : _buildConfirmationStep(),
             ),
           ),
         ],
@@ -3047,7 +3145,7 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
   Widget _buildItemSelectionStep() {
     final items = _itemData.values.toList();
     final hasSelection = items.any((item) => item.returnQuantity > 0);
-    
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -3055,18 +3153,25 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
         const SizedBox(height: 12),
         const Text(
           'Items to Return',
-          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            color: ShopColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 8),
         ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.4),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.4,
+          ),
           child: ListView.separated(
             shrinkWrap: true,
             itemCount: items.length,
             separatorBuilder: (_, __) => const Divider(height: 1),
             itemBuilder: (_, index) => _ReturnItemCard(
               data: items[index],
-              onChanged: (updated) => setState(() => _itemData[updated.saleItemId] = updated),
+              onChanged: (updated) =>
+                  setState(() => _itemData[updated.saleItemId] = updated),
             ),
           ),
         ),
@@ -3077,7 +3182,9 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
             onPressed: hasSelection && !_processing ? _goToStep2 : null,
             style: FilledButton.styleFrom(
               backgroundColor: ShopColors.primary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(11),
+              ),
             ),
             child: const Text('Continue to Resolution'),
           ),
@@ -3099,7 +3206,11 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
         children: [
           Row(
             children: [
-              const Icon(Icons.receipt_long_rounded, color: ShopColors.primary, size: 18),
+              const Icon(
+                Icons.receipt_long_rounded,
+                color: ShopColors.primary,
+                size: 18,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -3125,14 +3236,29 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(child: _SaleInfoItem(label: 'Customer', value: sale['customer_name']?.isNotEmpty == true ? sale['customer_name'] : 'Walk-in Customer')),
-              Expanded(child: _SaleInfoItem(label: 'Payment', value: sale['payment_method'] ?? '')),
+              Expanded(
+                child: _SaleInfoItem(
+                  label: 'Customer',
+                  value: sale['customer_name']?.isNotEmpty == true
+                      ? sale['customer_name']
+                      : 'Walk-in Customer',
+                ),
+              ),
+              Expanded(
+                child: _SaleInfoItem(
+                  label: 'Payment',
+                  value: sale['payment_method'] ?? '',
+                ),
+              ),
             ],
           ),
           if (sale['customer_phone']?.isNotEmpty == true)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: _SaleInfoItem(label: 'Phone', value: sale['customer_phone']),
+              child: _SaleInfoItem(
+                label: 'Phone',
+                value: sale['customer_phone'],
+              ),
             ),
         ],
       ),
@@ -3140,42 +3266,72 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
   }
 
   Widget _buildResolutionStep() {
+    final selectedItems = _selectedReturnItems;
+    final hasRefund = selectedItems.any(
+      (item) => _itemResolutions[item.saleItemId] == 'refund',
+    );
+    final hasExchange = selectedItems.any(
+      (item) => _itemResolutions[item.saleItemId] == 'exchange',
+    );
+    final hasStoreCredit = selectedItems.any(
+      (item) => _itemResolutions[item.saleItemId] == 'store_credit',
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Select Resolution Type',
-          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+          'Choose a resolution for each item',
+          style: TextStyle(
+            color: ShopColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 8),
-        _ResolutionOption(
-          value: 'refund',
-          groupValue: _returnType,
-          icon: Icons.money_off_rounded,
-          title: 'Refund',
-          subtitle: 'Return money to customer',
-          onChanged: (v) => setState(() => _returnType = v!),
-        ),
-        _ResolutionOption(
-          value: 'exchange',
-          groupValue: _returnType,
-          icon: Icons.swap_horiz_rounded,
-          title: 'Exchange',
-          subtitle: 'Swap for different item(s)',
-          onChanged: (v) => setState(() => _returnType = v!),
-        ),
-        _ResolutionOption(
-          value: 'store_credit',
-          groupValue: _returnType,
-          icon: Icons.credit_card_rounded,
-          title: 'Store Credit',
-          subtitle: 'Issue credit for future purchase',
-          onChanged: (v) => setState(() => _returnType = v!),
-        ),
+        for (final item in selectedItems) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            child: Text(
+              '${item.productName} (${item.size} • ${item.color}) '
+              'x${item.returnQuantity}\n'
+              'Reason: ${_returnReasonLabel(item.returnReason)}',
+              style: const TextStyle(
+                color: ShopColors.text,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          _ResolutionOption(
+            value: 'refund',
+            groupValue: _itemResolutions[item.saleItemId]!,
+            icon: Icons.money_off_rounded,
+            title: 'Refund',
+            subtitle: 'Return money to customer',
+            onChanged: (value) => _setItemResolution(item, value),
+          ),
+          _ResolutionOption(
+            value: 'exchange',
+            groupValue: _itemResolutions[item.saleItemId]!,
+            icon: Icons.swap_horiz_rounded,
+            title: 'Exchange',
+            subtitle: 'Swap for another item',
+            onChanged: (value) => _setItemResolution(item, value),
+          ),
+          _ResolutionOption(
+            value: 'store_credit',
+            groupValue: _itemResolutions[item.saleItemId]!,
+            icon: Icons.credit_card_rounded,
+            title: 'Store Credit',
+            subtitle: 'Issue credit for future purchases',
+            onChanged: (value) => _setItemResolution(item, value),
+          ),
+        ],
         const SizedBox(height: 16),
-        if (_returnType == 'refund') _buildRefundDetails(),
-        if (_returnType == 'exchange') _buildExchangeDetails(),
-        if (_returnType == 'store_credit') _buildStoreCreditDetails(),
+        if (hasRefund) _buildRefundDetails(),
+        if (hasExchange) _buildExchangeDetails(),
+        if (hasStoreCredit) _buildStoreCreditDetails(),
         const SizedBox(height: 16),
         Row(
           children: [
@@ -3185,7 +3341,9 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
                 style: OutlinedButton.styleFrom(
                   foregroundColor: ShopColors.primary,
                   side: const BorderSide(color: ShopColors.primary),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
                 ),
                 child: const Text('Back'),
               ),
@@ -3193,10 +3351,14 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
             const SizedBox(width: 12),
             Expanded(
               child: FilledButton(
-                onPressed: _canProceedToConfirm() && !_processing ? _goToStep3 : null,
+                onPressed: _canProceedToConfirm() && !_processing
+                    ? _goToStep3
+                    : null,
                 style: FilledButton.styleFrom(
                   backgroundColor: ShopColors.primary,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
                 ),
                 child: const Text('Continue to Confirm'),
               ),
@@ -3207,13 +3369,28 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
     );
   }
 
+  List<_ReturnItemData> get _selectedReturnItems =>
+      _itemData.values.where((item) => item.returnQuantity > 0).toList();
+
+  void _setItemResolution(_ReturnItemData item, String? resolution) {
+    if (resolution == null) return;
+    setState(() => _itemResolutions[item.saleItemId] = resolution);
+  }
+
   Widget _buildRefundDetails() {
+    final refundItems = _selectedReturnItems
+        .where((item) => _itemResolutions[item.saleItemId] == 'refund')
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
           'Refund Details',
-          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            color: ShopColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 8),
         ShopDropdown<String>(
@@ -3234,37 +3411,41 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
           onChanged: (v) => _refundReference = v,
         ),
         const SizedBox(height: 8),
-        _RefundSummary(items: _itemData.values.where((i) => i.returnQuantity > 0).toList()),
+        _RefundSummary(items: refundItems),
       ],
     );
   }
 
   Widget _buildExchangeDetails() {
-    final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
-    
+    final selectedItems = _selectedReturnItems
+        .where((item) => _itemResolutions[item.saleItemId] == 'exchange')
+        .toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
           'Exchange Items',
-          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            color: ShopColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 8),
-        ...selectedItems.map((item) => _ExchangeItemCard(
-          returnItem: item,
-          exchangeData: _exchangeData[item.saleItemId]!,
-          replacementVariants:
-              _exchangeData[item.saleItemId]!.replacementVariants,
-          onSizeChanged: (size) => _selectReplacementSize(
-            _exchangeData[item.saleItemId]!,
-            size,
+        ...selectedItems.map(
+          (item) => _ExchangeItemCard(
+            returnItem: item,
+            exchangeData: _exchangeData[item.saleItemId]!,
+            replacementVariants:
+                _exchangeData[item.saleItemId]!.replacementVariants,
+            onSizeChanged: (size) =>
+                _selectReplacementSize(_exchangeData[item.saleItemId]!, size),
+            onColorChanged: (color) =>
+                _selectReplacementColor(_exchangeData[item.saleItemId]!, color),
+            onPickProduct: () => _pickReplacementProduct(item),
           ),
-          onColorChanged: (color) => _selectReplacementColor(
-            _exchangeData[item.saleItemId]!,
-            color,
-          ),
-          onPickProduct: () => _pickReplacementProduct(item),
-        )),
+        ),
         const SizedBox(height: 12),
         _ExchangeSummary(items: selectedItems, exchangeData: _exchangeData),
       ],
@@ -3272,53 +3453,76 @@ class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
   }
 
   Widget _buildStoreCreditDetails() {
+    final creditItems = _selectedReturnItems
+        .where((item) => _itemResolutions[item.saleItemId] == 'store_credit')
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
           'Store Credit Details',
-          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            color: ShopColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 8),
-Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: ShopColors.greenPale,
-                borderRadius: BorderRadius.circular(12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: ShopColors.greenPale,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Store credit will be issued to the customer for future purchases.',
+                style: TextStyle(color: ShopColors.green, fontSize: 11),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Store credit will be issued to the customer for future purchases.',
-                      style: TextStyle(color: ShopColors.green, fontSize: 11)),
-                  const SizedBox(height: 8),
-                  _RefundSummary(items: _itemData.values.where((i) => i.returnQuantity > 0).toList()),
-                ],
-              ),
-            ),
+              const SizedBox(height: 8),
+              _RefundSummary(items: creditItems, label: 'Total Store Credit'),
+            ],
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildConfirmationStep() {
-    final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
+    final selectedItems = _selectedReturnItems;
     double totalRefund = 0;
     double totalExchange = 0;
     double totalStoreCredit = 0;
-    
+
     for (final item in selectedItems) {
       final lineTotal = item.unitPrice * item.returnQuantity;
-      if (_returnType == 'refund') totalRefund += lineTotal;
-      else if (_returnType == 'exchange') totalExchange += lineTotal;
-      else if (_returnType == 'store_credit') totalStoreCredit += lineTotal;
+      final resolution = _itemResolutions[item.saleItemId];
+      if (resolution == 'refund')
+        totalRefund += lineTotal;
+      else if (resolution == 'exchange')
+        totalExchange += lineTotal;
+      else if (resolution == 'store_credit')
+        totalStoreCredit += lineTotal;
     }
-    
+    final resolutionTypes = selectedItems
+        .map((item) => _itemResolutions[item.saleItemId])
+        .toSet();
+    final overallResolution = resolutionTypes.length == 1
+        ? resolutionTypes.single!.toUpperCase()
+        : 'MIXED';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
           'Confirm Return',
-          style: TextStyle(color: ShopColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            color: ShopColors.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 12),
         Container(
@@ -3330,33 +3534,60 @@ Container(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _SaleInfoItem(label: 'Sale', value: widget.sale['id']?.toString() ?? ''),
-              _SaleInfoItem(label: 'Customer', value: widget.sale['customer_name']?.isNotEmpty == true ? widget.sale['customer_name'] : 'Walk-in Customer'),
-              _SaleInfoItem(label: 'Type', value: _returnType.toUpperCase()),
-              if (_returnType == 'refund') _SaleInfoItem(label: 'Payment Method', value: _refundPaymentMethod),
+              _SaleInfoItem(
+                label: 'Sale',
+                value: widget.sale['id']?.toString() ?? '',
+              ),
+              _SaleInfoItem(
+                label: 'Customer',
+                value: widget.sale['customer_name']?.isNotEmpty == true
+                    ? widget.sale['customer_name']
+                    : 'Walk-in Customer',
+              ),
+              _SaleInfoItem(label: 'Type', value: overallResolution),
+              if (totalRefund > 0)
+                _SaleInfoItem(
+                  label: 'Refund Method',
+                  value: _refundPaymentMethod,
+                ),
               const Divider(height: 16),
               for (final item in selectedItems)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
                     children: [
-                      Expanded(child: Text('${item.productName} (${item.size} • ${item.color}) x${item.returnQuantity}', style: const TextStyle(fontSize: 11))),
-                      Text('K${(item.unitPrice * item.returnQuantity).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                      Expanded(
+                        child: Text(
+                          '${item.productName} (${item.size} • ${item.color}) '
+                          'x${item.returnQuantity} · '
+                          '${_returnReasonLabel(item.returnReason)} · '
+                          '${_resolutionLabel(_itemResolutions[item.saleItemId]!)}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                      Text(
+                        'K${(item.unitPrice * item.returnQuantity).toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ],
                   ),
                 ),
               const Divider(height: 16),
-              Row(
-                children: [
-                  const Expanded(child: Text('Total', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                  Text(
-                    _returnType == 'refund' ? 'K${totalRefund.toStringAsFixed(2)}' :
-                    _returnType == 'exchange' ? 'K${totalExchange.toStringAsFixed(2)}' :
-                    'K${totalStoreCredit.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: ShopColors.primary),
-                  ),
-                ],
-              ),
+              if (totalRefund > 0)
+                _ConfirmationTotal(label: 'Refund total', amount: totalRefund),
+              if (totalExchange > 0)
+                _ConfirmationTotal(
+                  label: 'Exchange total',
+                  amount: totalExchange,
+                ),
+              if (totalStoreCredit > 0)
+                _ConfirmationTotal(
+                  label: 'Store credit total',
+                  amount: totalStoreCredit,
+                ),
             ],
           ),
         ),
@@ -3369,7 +3600,9 @@ Container(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: ShopColors.primary,
                   side: const BorderSide(color: ShopColors.primary),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
                 ),
                 child: const Text('Back'),
               ),
@@ -3380,10 +3613,19 @@ Container(
                 onPressed: !_processing ? _processReturn : null,
                 style: FilledButton.styleFrom(
                   backgroundColor: ShopColors.green,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
                 ),
                 child: _processing
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
                     : const Text('Process Return'),
               ),
             ),
@@ -3394,15 +3636,14 @@ Container(
   }
 
   bool _canProceedToConfirm() {
-    final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
+    final selectedItems = _selectedReturnItems;
     if (selectedItems.isEmpty) return false;
-    if (_returnType == 'exchange') {
-      // Check all exchange items have replacement products
-      for (final item in selectedItems) {
-        final exch = _exchangeData[item.saleItemId];
-        if (exch?.replacementProductId == null ||
-            (exch!.replacementVariants.isNotEmpty &&
-                exch.replacementVariantId == null)) {
+    for (final item in selectedItems) {
+      if (_itemResolutions[item.saleItemId] == 'exchange') {
+        final exchange = _exchangeData[item.saleItemId];
+        if (exchange?.replacementProductId == null ||
+            (exchange!.replacementVariants.isNotEmpty &&
+                exchange.replacementVariantId == null)) {
           return false;
         }
       }
@@ -3416,19 +3657,30 @@ Container(
   Future<void> _processReturn() async {
     setState(() => _processing = true);
     try {
-      final selectedItems = _itemData.values.where((i) => i.returnQuantity > 0).toList();
-      final returnItems = selectedItems.map((item) => {
-        'original_sale_item_id': item.saleItemId,
-        'return_quantity': item.returnQuantity,
-        'return_reason': item.returnReason,
-        'return_reason_note': item.returnReasonNote,
-        'item_condition': item.itemCondition,
-        'stock_destination': item.stockDestination,
-      }).toList();
+      final selectedItems = _selectedReturnItems;
+      final returnItems = selectedItems
+          .map(
+            (item) => {
+              'original_sale_item_id': item.saleItemId,
+              'return_quantity': item.returnQuantity,
+              'return_type': _itemResolutions[item.saleItemId],
+              'return_reason': item.returnReason,
+              'return_reason_note': item.returnReasonNote,
+              'item_condition': item.itemCondition,
+              'stock_destination': item.stockDestination,
+            },
+          )
+          .toList();
+      final returnTypes = selectedItems
+          .map((item) => _itemResolutions[item.saleItemId])
+          .toSet();
+      final returnType = returnTypes.length == 1
+          ? returnTypes.single!
+          : 'mixed';
 
       final returnData = {
         'original_sale_id': widget.sale['id'],
-        'return_type': _returnType,
+        'return_type': returnType,
         'items': returnItems,
         'customer_name': widget.sale['customer_name'] ?? '',
         'customer_phone': widget.sale['customer_phone'] ?? '',
@@ -3438,8 +3690,20 @@ Container(
       final result = await ApiClient.createReturn(returnData);
       if (!mounted) return;
 
-      // If refund, process the refund payment
-      if (_returnType == 'refund') {
+      final createdReturnItems =
+          (result['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      final returnItemIds = {
+        for (final returnItem in createdReturnItems)
+          if (returnItem['id'] != null &&
+              returnItem['original_sale_item_id'] != null)
+            returnItem['original_sale_item_id'].toString(): returnItem['id']
+                .toString(),
+      };
+
+      // Process the refund portion before finalizing the return.
+      if (selectedItems.any(
+        (item) => _itemResolutions[item.saleItemId] == 'refund',
+      )) {
         final returnId = result['return_id'] as String;
         await ApiClient.processRefund(returnId, {
           'return_id': returnId,
@@ -3448,22 +3712,25 @@ Container(
           'payment_reference': _refundReference,
         });
       }
-      // If exchange, process exchanges
-      else if (_returnType == 'exchange') {
+      for (final item in selectedItems.where(
+        (item) => _itemResolutions[item.saleItemId] == 'exchange',
+      )) {
         final returnId = result['return_id'] as String;
-        for (final item in selectedItems) {
-          final exch = _exchangeData[item.saleItemId]!;
-          if (exch.replacementProductId != null) {
-            await ApiClient.processExchange(returnId, {
-              'return_id': returnId,
-              'return_item_id': item.saleItemId,
-              'replacement_product_id': exch.replacementProductId!,
-              'replacement_variant_id': exch.replacementVariantId,
-              'replacement_quantity': exch.replacementQuantity,
-              'replacement_unit_price': exch.replacementUnitPrice,
-            });
-          }
+        final returnItemId = returnItemIds[item.saleItemId];
+        if (returnItemId == null) {
+          throw const ApiException(
+            'Could not identify the returned item for exchange processing.',
+          );
         }
+        final exch = _exchangeData[item.saleItemId]!;
+        await ApiClient.processExchange(returnId, {
+          'return_id': returnId,
+          'return_item_id': returnItemId,
+          'replacement_product_id': exch.replacementProductId!,
+          'replacement_variant_id': exch.replacementVariantId,
+          'replacement_quantity': exch.replacementQuantity,
+          'replacement_unit_price': exch.replacementUnitPrice,
+        });
       }
 
       // Complete the return (updates stock)
@@ -3722,10 +3989,7 @@ class _ExchangeItemData {
 }
 
 class _ReturnItemCard extends StatefulWidget {
-  const _ReturnItemCard({
-    required this.data,
-    required this.onChanged,
-  });
+  const _ReturnItemCard({required this.data, required this.onChanged});
 
   final _ReturnItemData data;
   final ValueChanged<_ReturnItemData> onChanged;
@@ -3739,7 +4003,7 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final maxQty = data.eligibleQuantity;
-    
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
@@ -3751,26 +4015,56 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(data.productName, style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
-                    Text('${data.size} • ${data.color}', style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
-                    Text('Orig: ${data.originalQuantity}  |  Prev returned: ${data.previouslyReturned}  |  Eligible: $maxQty',
-                        style: const TextStyle(color: ShopColors.primaryContainer, fontSize: 9, fontWeight: FontWeight.w600)),
+                    Text(
+                      data.productName,
+                      style: const TextStyle(
+                        color: ShopColors.text,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${data.size} • ${data.color}',
+                      style: const TextStyle(
+                        color: ShopColors.muted,
+                        fontSize: 10,
+                      ),
+                    ),
+                    Text(
+                      'Orig: ${data.originalQuantity}  |  Prev returned: ${data.previouslyReturned}  |  Eligible: $maxQty',
+                      style: const TextStyle(
+                        color: ShopColors.primaryContainer,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              Text('K${data.unitPrice.toStringAsFixed(2)}', style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
+              Text(
+                'K${data.unitPrice.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  color: ShopColors.text,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
           // Return quantity
           Row(
             children: [
-              const Text('Return Qty: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+              const Text(
+                'Return Qty: ',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+              ),
               _QuantitySelector(
                 value: data.returnQuantity,
                 min: 0,
                 max: maxQty,
-                onChanged: (v) => widget.onChanged(data.copyWith(returnQuantity: v)),
+                onChanged: (v) =>
+                    widget.onChanged(data.copyWith(returnQuantity: v)),
               ),
             ],
           ),
@@ -3789,26 +4083,21 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
               'changed_mind',
               'other',
             ],
-            display: (r) => {
-              'wrong_size': 'Wrong Size',
-              'wrong_colour': 'Wrong Colour',
-              'wrong_product': 'Wrong Product',
-              'defective': 'Defective',
-              'damaged': 'Damaged',
-              'changed_mind': 'Changed Mind',
-              'other': 'Other',
-            }[r] ?? r,
-                   onChanged: (v) {
-                     if (v == null) return;
-                     final updated = data.copyWith(returnReason: v);
-                     widget.onChanged(updated);
-                     if (v == 'other') _showReasonNoteDialog(updated);
-                   },
+            display: _returnReasonLabel,
+            onChanged: (v) {
+              if (v == null) return;
+              final updated = data.copyWith(returnReason: v);
+              widget.onChanged(updated);
+              if (v == 'other') _showReasonNoteDialog(updated);
+            },
           ),
           if (data.returnReason == 'other' && data.returnReasonNote.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text('Note: ${data.returnReasonNote}', style: const TextStyle(fontSize: 10, color: ShopColors.muted)),
+              child: Text(
+                'Note: ${data.returnReasonNote}',
+                style: const TextStyle(fontSize: 10, color: ShopColors.muted),
+              ),
             ),
           const SizedBox(height: 8),
           // Condition and stock destination
@@ -3819,27 +4108,36 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
                   value: data.itemCondition,
                   label: 'Condition',
                   icon: Icons.verified_user_rounded,
-                  options: const ['good', 'needs_inspection', 'damaged', 'return_to_supplier'],
-                  display: (c) => {
-                    'good': 'Good (Resellable)',
-                    'needs_inspection': 'Needs Inspection',
-                    'damaged': 'Damaged',
-                    'return_to_supplier': 'Return to Supplier',
-                  }[c] ?? c,
-                   onChanged: (v) {
-                     if (v == null) return;
-                     const destinationByCondition = {
-                       'good': 'available',
-                       'needs_inspection': 'inspection',
-                       'damaged': 'damaged',
-                       'return_to_supplier': 'supplier_return',
-                     };
-                     widget.onChanged(data.copyWith(
-                       itemCondition: v,
-                       stockDestination:
-                           destinationByCondition[v] ?? data.stockDestination,
-                     ));
-                   },
+                  options: const [
+                    'good',
+                    'needs_inspection',
+                    'damaged',
+                    'return_to_supplier',
+                  ],
+                  display: (c) =>
+                      {
+                        'good': 'Good (Resellable)',
+                        'needs_inspection': 'Needs Inspection',
+                        'damaged': 'Damaged',
+                        'return_to_supplier': 'Return to Supplier',
+                      }[c] ??
+                      c,
+                  onChanged: (v) {
+                    if (v == null) return;
+                    const destinationByCondition = {
+                      'good': 'available',
+                      'needs_inspection': 'inspection',
+                      'damaged': 'damaged',
+                      'return_to_supplier': 'supplier_return',
+                    };
+                    widget.onChanged(
+                      data.copyWith(
+                        itemCondition: v,
+                        stockDestination:
+                            destinationByCondition[v] ?? data.stockDestination,
+                      ),
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 12),
@@ -3848,16 +4146,24 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
                   value: data.stockDestination,
                   label: 'Stock Destination',
                   icon: Icons.inventory_2_rounded,
-                  options: const ['available', 'inspection', 'damaged', 'supplier_return'],
-                  display: (d) => {
-                    'available': 'Available Stock',
-                    'inspection': 'Inspection',
-                    'damaged': 'Damaged Stock',
-                    'supplier_return': 'Supplier Return',
-                  }[d] ?? d,
-                   onChanged: (v) {
-                     if (v != null) widget.onChanged(data.copyWith(stockDestination: v));
-                   },
+                  options: const [
+                    'available',
+                    'inspection',
+                    'damaged',
+                    'supplier_return',
+                  ],
+                  display: (d) =>
+                      {
+                        'available': 'Available Stock',
+                        'inspection': 'Inspection',
+                        'damaged': 'Damaged Stock',
+                        'supplier_return': 'Supplier Return',
+                      }[d] ??
+                      d,
+                  onChanged: (v) {
+                    if (v != null)
+                      widget.onChanged(data.copyWith(stockDestination: v));
+                  },
                 ),
               ),
             ],
@@ -3879,7 +4185,10 @@ class _ReturnItemCardState extends State<_ReturnItemCard> {
           onChanged: (v) => note = v,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () {
               widget.onChanged(data.copyWith(returnReasonNote: note));
@@ -3938,21 +4247,33 @@ class _ExchangeItemCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'Exchange for: ${returnItem.productName} (${returnItem.size} • ${returnItem.color}) x${returnItem.returnQuantity}',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                 TextButton.icon(
-                   onPressed: onPickProduct,
-                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8)),
-                   icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
-                   label: const Text('Pick Product'),
-                 ),
+                TextButton.icon(
+                  onPressed: onPickProduct,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
+                  label: const Text('Pick Product'),
+                ),
               ],
             ),
             if (exchangeData.replacementProductName != null) ...[
               const SizedBox(height: 8),
-              Text('Replacement: ${exchangeData.replacementProductName}',
-                  style: const TextStyle(color: ShopColors.primary, fontSize: 11, fontWeight: FontWeight.w600)),
+              Text(
+                'Replacement: ${exchangeData.replacementProductName}',
+                style: const TextStyle(
+                  color: ShopColors.primary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               if (replacementVariants.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 ShopDropdown<String>(
@@ -4008,10 +4329,60 @@ class _ExchangeItemCard extends StatelessWidget {
   }
 }
 
+String _resolutionLabel(String resolution) => switch (resolution) {
+  'refund' => 'Refund',
+  'exchange' => 'Exchange',
+  'store_credit' => 'Store Credit',
+  _ => resolution,
+};
+
+String _returnReasonLabel(String reason) =>
+    {
+      'wrong_size': 'Wrong Size',
+      'wrong_colour': 'Wrong Colour',
+      'wrong_product': 'Wrong Product',
+      'defective': 'Defective',
+      'damaged': 'Damaged',
+      'changed_mind': 'Changed Mind',
+      'other': 'Other',
+    }[reason] ??
+    reason;
+
+class _ConfirmationTotal extends StatelessWidget {
+  const _ConfirmationTotal({required this.label, required this.amount});
+
+  final String label;
+  final double amount;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          ),
+        ),
+        Text(
+          'K${amount.toStringAsFixed(2)}',
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w900,
+            color: ShopColors.primary,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _RefundSummary extends StatelessWidget {
-  const _RefundSummary({required this.items});
+  const _RefundSummary({required this.items, this.label = 'Total Refund'});
 
   final List<_ReturnItemData> items;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -4027,8 +4398,20 @@ class _RefundSummary extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Expanded(child: Text('Total Refund', style: TextStyle(fontWeight: FontWeight.w700))),
-          Text('K${total.toStringAsFixed(2)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: ShopColors.primary)),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          Text(
+            'K${total.toStringAsFixed(2)}',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+              color: ShopColors.primary,
+            ),
+          ),
         ],
       ),
     );
@@ -4049,39 +4432,74 @@ class _ExchangeSummary extends StatelessWidget {
       totalOriginal += item.unitPrice * item.returnQuantity;
       final exch = exchangeData[item.saleItemId];
       if (exch != null && exch.replacementUnitPrice > 0) {
-        totalReplacement += exch.replacementUnitPrice * exch.replacementQuantity;
+        totalReplacement +=
+            exch.replacementUnitPrice * exch.replacementQuantity;
       }
     }
     final diff = totalReplacement - totalOriginal;
-    
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: diff >= 0 ? ShopColors.orange.withValues(alpha: .15) : ShopColors.greenPale,
+        color: diff >= 0
+            ? ShopColors.orange.withValues(alpha: .15)
+            : ShopColors.greenPale,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         children: [
           Row(
             children: [
-              const Expanded(child: Text('Original Value', style: TextStyle(fontWeight: FontWeight.w600))),
-              Text('K${totalOriginal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-            ],
-          ),
-          Row(
-            children: [
-              const Expanded(child: Text('Replacement Value', style: TextStyle(fontWeight: FontWeight.w600))),
-              Text('K${totalReplacement.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-            ],
-          ),
-          Row(
-            children: [
-              const Expanded(child: Text('Difference', style: TextStyle(fontWeight: FontWeight.w800))),
+              const Expanded(
+                child: Text(
+                  'Original Value',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
               Text(
-                diff >= 0 ? '+K${diff.toStringAsFixed(2)} (Customer pays)' : '-K${(-diff).toStringAsFixed(2)} (Refund/Credit)',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  color: diff >= 0 ? ShopColors.orange : ShopColors.green,
+                'K${totalOriginal.toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Replacement Value',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                'K${totalReplacement.toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Difference',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      diff >= 0
+                          ? '+K${diff.toStringAsFixed(2)} (Customer pays)'
+                          : '-K${(-diff).toStringAsFixed(2)} (Refund/Credit)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: diff >= 0 ? ShopColors.orange : ShopColors.green,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -4121,7 +4539,9 @@ class _ResolutionOption extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            border: Border.all(color: selected ? ShopColors.primary : ShopColors.outline),
+            border: Border.all(
+              color: selected ? ShopColors.primary : ShopColors.outline,
+            ),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
@@ -4131,7 +4551,9 @@ class _ResolutionOption extends StatelessWidget {
                 height: 24,
                 decoration: BoxDecoration(
                   color: selected ? ShopColors.primary : Colors.transparent,
-                  border: Border.all(color: selected ? ShopColors.primary : ShopColors.outline),
+                  border: Border.all(
+                    color: selected ? ShopColors.primary : ShopColors.outline,
+                  ),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: selected
@@ -4139,14 +4561,33 @@ class _ResolutionOption extends StatelessWidget {
                     : null,
               ),
               const SizedBox(width: 12),
-              Icon(icon, color: selected ? ShopColors.primary : ShopColors.muted, size: 22),
+              Icon(
+                icon,
+                color: selected ? ShopColors.primary : ShopColors.muted,
+                size: 22,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: TextStyle(color: selected ? ShopColors.primary : ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
-                    Text(subtitle, style: TextStyle(color: selected ? ShopColors.primary.withValues(alpha: .7) : ShopColors.muted, fontSize: 10)),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: selected ? ShopColors.primary : ShopColors.text,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: selected
+                            ? ShopColors.primary.withValues(alpha: .7)
+                            : ShopColors.muted,
+                        fontSize: 10,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -4172,16 +4613,36 @@ class _SaleInfoItem extends StatelessWidget {
       children: [
         SizedBox(
           width: 70,
-          child: Text(label, style: const TextStyle(color: ShopColors.muted, fontSize: 10, fontWeight: FontWeight.w600)),
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: ShopColors.muted,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
-        Expanded(child: Text(value, style: const TextStyle(color: ShopColors.text, fontSize: 10, fontWeight: FontWeight.w600))),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(
+              color: ShopColors.text,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
       ],
     ),
   );
 }
 
 class _StepIndicator extends StatelessWidget {
-  const _StepIndicator({required this.number, required this.label, required this.active});
+  const _StepIndicator({
+    required this.number,
+    required this.label,
+    required this.active,
+  });
 
   final int number;
   final String label;
@@ -4198,24 +4659,31 @@ class _StepIndicator extends StatelessWidget {
             decoration: BoxDecoration(
               color: active ? ShopColors.primary : ShopColors.pale,
               shape: BoxShape.circle,
-              border: Border.all(color: active ? ShopColors.primary : ShopColors.outline, width: 2),
+              border: Border.all(
+                color: active ? ShopColors.primary : ShopColors.outline,
+                width: 2,
+              ),
             ),
             child: Center(
-              child: Text('$number',
-                  style: TextStyle(
-                    color: active ? Colors.white : ShopColors.muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  )),
+              child: Text(
+                '$number',
+                style: TextStyle(
+                  color: active ? Colors.white : ShopColors.muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 4),
-          Text(label,
-              style: TextStyle(
-                color: active ? ShopColors.primary : ShopColors.muted,
-                fontSize: 9,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              )),
+          Text(
+            label,
+            style: TextStyle(
+              color: active ? ShopColors.primary : ShopColors.muted,
+              fontSize: 9,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
         ],
       ),
     );
@@ -4265,17 +4733,28 @@ class _QuantitySelector extends StatelessWidget {
           onPressed: value > min ? () => onChanged(value - 1) : null,
           padding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
-          icon: Icon(Icons.remove_rounded, color: value > min ? ShopColors.primary : ShopColors.muted, size: 18),
+          icon: Icon(
+            Icons.remove_rounded,
+            color: value > min ? ShopColors.primary : ShopColors.muted,
+            size: 18,
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text('$value', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          child: Text(
+            '$value',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
         ),
         IconButton(
           onPressed: value < max ? () => onChanged(value + 1) : null,
           padding: EdgeInsets.zero,
           visualDensity: VisualDensity.compact,
-          icon: Icon(Icons.add_rounded, color: value < max ? ShopColors.primary : ShopColors.muted, size: 18),
+          icon: Icon(
+            Icons.add_rounded,
+            color: value < max ? ShopColors.primary : ShopColors.muted,
+            size: 18,
+          ),
         ),
       ],
     ),

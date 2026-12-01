@@ -310,6 +310,7 @@ class ReturnStatus(str):
 class ReturnItemCreate(BaseModel):
     original_sale_item_id: str
     return_quantity: int = Field(gt=0)
+    return_type: str | None = None
     return_reason: str
     return_reason_note: str = Field(default="", max_length=200)
     item_condition: str
@@ -318,7 +319,7 @@ class ReturnItemCreate(BaseModel):
 
 class ReturnCreate(BaseModel):
     original_sale_id: str
-    return_type: str
+    return_type: str | None = None
     items: list[ReturnItemCreate] = Field(min_length=1)
     customer_name: str = Field(default="", max_length=160)
     customer_phone: str = Field(default="", max_length=40)
@@ -2177,7 +2178,16 @@ async def create_return(
     eligibility_map = {item["sale_item_id"]: item for item in (eligibility or [])}
     
     # Validate each return item
+    allowed_return_types = {"refund", "exchange", "store_credit"}
+    item_return_types: dict[str, str] = {}
     for item in data.items:
+        return_type = item.return_type or data.return_type
+        if return_type not in allowed_return_types:
+            raise HTTPException(
+                status_code=422,
+                detail="Each return item must have a valid return type.",
+            )
+        item_return_types[item.original_sale_item_id] = return_type
         eligible_item = eligibility_map.get(item.original_sale_item_id)
         if not eligible_item:
             raise HTTPException(status_code=422, detail=f"Sale item {item.original_sale_item_id} not found in original sale.")
@@ -2204,6 +2214,12 @@ async def create_return(
         raise
     
     return_reference = return_ref if isinstance(return_ref, str) else str(return_ref)
+    distinct_return_types = set(item_return_types.values())
+    return_type = (
+        next(iter(distinct_return_types))
+        if len(distinct_return_types) == 1
+        else "mixed"
+    )
     
     # Calculate totals
     total_refund = Decimal("0")
@@ -2214,11 +2230,12 @@ async def create_return(
         eligible_item = eligibility_map[item.original_sale_item_id]
         unit_price = Decimal(str(eligible_item["unit_price"]))
         line_amount = unit_price * item.return_quantity
-        if data.return_type == "refund":
+        item_return_type = item_return_types[item.original_sale_item_id]
+        if item_return_type == "refund":
             total_refund += line_amount
-        elif data.return_type == "exchange":
+        elif item_return_type == "exchange":
             total_exchange += line_amount
-        elif data.return_type == "store_credit":
+        elif item_return_type == "store_credit":
             total_store_credit += line_amount
     
     # Create return record
@@ -2228,7 +2245,7 @@ async def create_return(
         "return_reference": return_reference,
         "customer_name": data.customer_name or sale.get("customer_name", ""),
         "customer_phone": data.customer_phone or sale.get("customer_phone", ""),
-        "return_type": data.return_type,
+        "return_type": return_type,
         "status": "pending",
         "total_refund_amount": str(total_refund),
         "total_exchange_amount": str(total_exchange),
@@ -2254,7 +2271,12 @@ async def create_return(
     for item in data.items:
         eligible_item = eligibility_map[item.original_sale_item_id]
         unit_price = Decimal(str(eligible_item["unit_price"]))
-        line_refund = unit_price * item.return_quantity if data.return_type == "refund" else Decimal("0")
+        item_return_type = item_return_types[item.original_sale_item_id]
+        line_refund = (
+            unit_price * item.return_quantity
+            if item_return_type == "refund"
+            else Decimal("0")
+        )
         
         return_items_data.append({
             "return_id": return_id,
@@ -2267,6 +2289,7 @@ async def create_return(
             "original_quantity": eligible_item.get("original_quantity", 0),
             "previously_returned_quantity": eligible_item.get("previously_returned", 0),
             "return_quantity": item.return_quantity,
+            "return_type": item_return_type,
             "unit_price": str(unit_price),
             "line_refund_amount": str(line_refund),
             "return_reason": item.return_reason,
@@ -2275,16 +2298,18 @@ async def create_return(
             "stock_destination": item.stock_destination,
         })
     
-    await _table(
+    created_return_items = await _table(
         "POST",
         "sales_return_items",
         token,
         params={"select": "*"},
         body=return_items_data,
     )
+    if len(created_return_items or []) != len(return_items_data):
+        raise HTTPException(status_code=502, detail="Failed to create return items.")
     
     # If refund type, create pending refund record
-    if data.return_type == "refund" and total_refund > 0:
+    if total_refund > 0:
         await _table(
             "POST",
             "return_refunds",
@@ -2304,11 +2329,11 @@ async def create_return(
         "return_id": return_id,
         "return_reference": return_reference,
         "status": "pending",
-        "return_type": data.return_type,
+        "return_type": return_type,
         "total_refund_amount": str(total_refund),
         "total_exchange_amount": str(total_exchange),
         "store_credit_amount": str(total_store_credit),
-        "items": return_items_data,
+        "items": created_return_items,
     }
 
 
@@ -2447,8 +2472,8 @@ async def process_refund(
     if return_record["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"Return is not in pending status (current: {return_record['status']}).")
     
-    if return_record["return_type"] != "refund":
-        raise HTTPException(status_code=400, detail="This return is not a refund type.")
+    if Decimal(str(return_record["total_refund_amount"])) <= 0:
+        raise HTTPException(status_code=400, detail="This return has no refund amount.")
     
     # Check refund amount matches
     expected_amount = Decimal(str(return_record["total_refund_amount"]))
@@ -2511,20 +2536,7 @@ async def process_refund(
             },
         )
     
-    # Mark return as completed (this also updates stock)
-    try:
-        completed = await supabase_request(
-            "POST",
-            "/rest/v1/rpc/complete_return",
-            token=token,
-            body={"p_return_id": return_id, "p_cashier_name": user.get("email", "")},
-        )
-    except HTTPException as error:
-        if error.status_code == 404:
-            raise HTTPException(status_code=500, detail="Complete return function not found. Run schema migration.")
-        raise
-    
-    return completed
+    return {"return_id": return_id, "status": "refund_processed"}
 
 
 @app.post("/returns/{return_id}/exchange")
@@ -2556,9 +2568,6 @@ async def process_exchange(
     if return_record["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"Return is not in pending status.")
     
-    if return_record["return_type"] != "exchange":
-        raise HTTPException(status_code=400, detail="This return is not an exchange type.")
-    
     # Get the return item
     return_item_rows = await _table(
         "GET",
@@ -2574,6 +2583,11 @@ async def process_exchange(
     if not return_item_rows:
         raise HTTPException(status_code=404, detail="Return item not found.")
     return_item = return_item_rows[0]
+    if return_item.get("return_type") != "exchange":
+        raise HTTPException(
+            status_code=400,
+            detail="This return item is not an exchange.",
+        )
     
     # Get replacement product and variant
     product_rows = await _table(
@@ -2674,6 +2688,57 @@ async def complete_return_endpoint(
     
     if return_record["status"] != "pending":
         raise HTTPException(status_code=409, detail=f"Return is not in pending status.")
+
+    return_items = await _table(
+        "GET",
+        "sales_return_items",
+        token,
+        params={
+            "return_id": f"eq.{return_id}",
+            "select": "id,return_type",
+        },
+    )
+    if not return_items:
+        raise HTTPException(status_code=409, detail="Return has no items.")
+
+    if Decimal(str(return_record["total_refund_amount"])) > 0:
+        refund_rows = await _table(
+            "GET",
+            "return_refunds",
+            token,
+            params={
+                "return_id": f"eq.{return_id}",
+                "select": "status",
+                "limit": "1",
+            },
+        )
+        if not refund_rows or refund_rows[0].get("status") != "completed":
+            raise HTTPException(
+                status_code=409,
+                detail="Process the refund before completing this return.",
+            )
+
+    exchange_item_ids = {
+        item["id"] for item in return_items if item.get("return_type") == "exchange"
+    }
+    if exchange_item_ids:
+        exchange_rows = await _table(
+            "GET",
+            "sales_exchanges",
+            token,
+            params={
+                "return_id": f"eq.{return_id}",
+                "select": "return_item_id",
+            },
+        )
+        configured_exchange_ids = {
+            exchange["return_item_id"] for exchange in exchange_rows or []
+        }
+        if not exchange_item_ids.issubset(configured_exchange_ids):
+            raise HTTPException(
+                status_code=409,
+                detail="Select a replacement product for every exchange item.",
+            )
     
     # Complete the return (updates stock and creates movements)
     try:
@@ -2688,8 +2753,8 @@ async def complete_return_endpoint(
             raise HTTPException(status_code=500, detail="Complete return function not found. Run schema migration.")
         raise
     
-    # If exchange type, process the replacement sale
-    if return_record["return_type"] == "exchange":
+    # Create replacement sales for exchange items in mixed returns as well.
+    if exchange_item_ids:
         await _process_exchange_replacements(return_id, shop["id"], token, user.get("email", ""))
     
     return completed
