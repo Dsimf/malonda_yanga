@@ -35,7 +35,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
     with RouteAware {
   String _period = 'Day';
   bool _ledgerOpen = false;
-  final Set<String> _openSubcategories = {'Men\'s T-Shirts'};
+  final Set<String> _openSubcategories = {};
   bool _isLoading = true;
   String? _error;
   int _lowStockCount = 0;
@@ -45,6 +45,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
 
   Map<String, _PeriodSnapshot> _periodSnapshots = {};
   List<_CategorySnapshot> _categories = [];
+  List<_CategorySnapshot> _stockHistoryCategories = [];
 
   _PeriodSnapshot get _snapshot {
     final s = _periodSnapshots[_period];
@@ -126,6 +127,7 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
 
       final report = await ApiClient.reports(start: start, end: end);
       final products = await ApiClient.products();
+      final movements = await ApiClient.inventoryStockMovements(start: start);
 
       final totalStock = products.fold<int>(
         0, (sum, p) => sum + ((p['quantity'] as num?)?.toInt() ?? 0));
@@ -192,9 +194,12 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
         ),
       };
 
+      final reportItems = report['items'] is List
+          ? (report['items'] as List).whereType<Map<String, dynamic>>().toList()
+          : const <Map<String, dynamic>>[];
       final topProducts = (report['top_products'] as List? ?? [])
-          .cast<Map<String, dynamic>>();
-
+          .whereType<Map<String, dynamic>>()
+          .toList();
       final skuByProductId = <String, String>{};
       for (final product in products) {
         final id = product['id'] as String?;
@@ -203,14 +208,13 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
           skuByProductId[id] = sku;
         }
       }
-
-      _categories = topProducts.map((p) {
-        final name = (p['name'] as String? ?? 'Unknown').toString();
-        final category = (p['category'] as String? ?? '').toString();
-        final subCategory = (p['sub_category'] as String? ?? '').toString();
-        final productId = (p['product_id'] as String? ?? '').toString();
-        final stock = (p['stock'] as num?)?.toInt() ?? 0;
-        final quantitySold = (p['quantity'] as num?)?.toInt() ?? 0;
+      _categories = topProducts.map((product) {
+        final name = (product['name'] as String? ?? 'Unknown').toString();
+        final category = (product['category'] as String? ?? '').toString();
+        final subCategory = (product['sub_category'] as String? ?? '').toString();
+        final productId = (product['product_id'] as String? ?? '').toString();
+        final stock = (product['stock'] as num?)?.toInt() ?? 0;
+        final quantitySold = (product['quantity'] as num?)?.toInt() ?? 0;
         final sku = skuByProductId[productId] ?? subCategory;
         return _CategorySnapshot(
           name: category.isNotEmpty ? category : name,
@@ -219,10 +223,18 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
           sold: quantitySold,
           bal: stock,
           expanded: _openSubcategories.contains(name),
-          variations: [],
+          variations: const [],
           updatedAt: now,
         );
       }).toList();
+      _stockHistoryCategories = _buildStockHistory(
+        products: products,
+        saleItems: reportItems,
+        movements: movements,
+      );
+      _openSubcategories
+        ..clear()
+        ..addAll(_stockHistoryCategories.map(_subcategoryKey));
 
       if (!mounted) return;
       setState(() {
@@ -236,6 +248,159 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
       });
     }
   }
+
+  List<_CategorySnapshot> _buildStockHistory({
+    required List<Map<String, dynamic>> products,
+    required List<Map<String, dynamic>> saleItems,
+    required List<Map<String, dynamic>> movements,
+  }) {
+    final variationsById = <String, _StockHistoryVariation>{};
+    final variationsByProduct = <String, List<_StockHistoryVariation>>{};
+
+    for (final product in products) {
+      final productId = product['id']?.toString() ?? '';
+      if (productId.isEmpty) continue;
+      final rawVariants = product['variants'];
+      final variants = rawVariants is List
+          ? rawVariants.whereType<Map<String, dynamic>>().toList()
+          : <Map<String, dynamic>>[];
+      final productName = (product['name'] as String? ?? 'Unknown').trim();
+      final mainCategory = (product['category'] as String? ?? '').trim();
+      final subCategory = (product['sub_category'] as String? ?? '').trim();
+      final stockVariants = variants.isEmpty
+          ? <Map<String, dynamic>>[
+              {
+                'size': product['size'],
+                'color': product['color'],
+                'stock': product['quantity'],
+              },
+            ]
+          : variants;
+
+      for (final variant in stockVariants) {
+        final variantId = variant['id']?.toString() ?? '';
+        final size = (variant['size'] as String? ?? '').trim();
+        final color = (variant['color'] as String? ?? '').trim();
+        final key = variantId.isNotEmpty
+            ? variantId
+            : 'legacy:$productId:$size:$color';
+        final stock = (variant['stock'] as num?)?.toInt() ??
+            (product['quantity'] as num?)?.toInt() ??
+            0;
+        final entry = _StockHistoryVariation(
+          productName: productName.isEmpty ? 'Unknown' : productName,
+          mainCategory: mainCategory.isEmpty ? 'Uncategorized' : mainCategory,
+          subCategory: subCategory.isEmpty ? 'Uncategorized' : subCategory,
+          size: size,
+          color: color,
+          balance: stock,
+        );
+        variationsById[key] = entry;
+        variationsByProduct.putIfAbsent(productId, () => []).add(entry);
+      }
+    }
+
+    _StockHistoryVariation? resolveVariation(
+      String productId,
+      Map<String, dynamic> record,
+    ) {
+      final variantId = record['variant_id']?.toString() ?? '';
+      if (variantId.isNotEmpty) return variationsById[variantId];
+      final productVariants = variationsByProduct[productId] ?? const [];
+      final size = (record['size'] as String? ?? '').trim();
+      final color = (record['color'] as String? ?? '').trim();
+      final matches = productVariants.where((variant) {
+        return (size.isEmpty || variant.size == size) &&
+            (color.isEmpty || variant.color == color);
+      }).toList();
+      return matches.length == 1 ? matches.single : null;
+    }
+
+    for (final item in saleItems) {
+      final productId = item['product_id']?.toString() ?? '';
+      final variation = resolveVariation(productId, item);
+      if (variation == null) continue;
+      variation.sold += (item['quantity'] as num?)?.toInt() ?? 0;
+    }
+
+    for (final movement in movements) {
+      final productId = movement['product_id']?.toString() ?? '';
+      final variation = resolveVariation(productId, movement);
+      if (variation == null) continue;
+      final delta = (movement['quantity_delta'] as num?)?.toInt() ?? 0;
+      variation.movementDelta += delta;
+      if ((movement['movement_type'] as String? ?? '').toLowerCase() ==
+              'sale' &&
+          delta < 0) {
+        variation.recordedSales += -delta;
+      }
+    }
+
+    final grouped = <String, List<_StockHistoryVariation>>{};
+    for (final variation in variationsById.values) {
+      final key = '${variation.mainCategory}\u0000${variation.subCategory}';
+      grouped.putIfAbsent(key, () => []).add(variation);
+    }
+
+    return grouped.entries.map((entry) {
+      final variations = entry.value
+        ..sort((left, right) {
+          final productOrder = left.productName.compareTo(right.productName);
+          if (productOrder != 0) return productOrder;
+          final sizeOrder = left.size.compareTo(right.size);
+          return sizeOrder != 0 ? sizeOrder : left.color.compareTo(right.color);
+        });
+      var opening = 0;
+      var sold = 0;
+      var balance = 0;
+      final snapshots = <_VariationSnapshot>[];
+      for (final variation in variations) {
+        final unrecordedSales = variation.sold > variation.recordedSales
+            ? variation.sold - variation.recordedSales
+            : 0;
+        final start = variation.balance -
+            variation.movementDelta +
+            unrecordedSales;
+        final variationSold = variation.sold;
+        opening += start;
+        sold += variationSold;
+        balance += variation.balance;
+        final attributes = <String>[
+          if (variation.size.isNotEmpty) 'Size ${variation.size}',
+          if (variation.color.isNotEmpty) variation.color,
+        ];
+        snapshots.add(
+          _VariationSnapshot(
+            name: attributes.isEmpty
+                ? '${variation.productName} – Default variation'
+                : '${variation.productName} – ${attributes.join(', ')}',
+            open: start,
+            sold: variationSold,
+            bal: variation.balance,
+          ),
+        );
+      }
+      final first = variations.first;
+      return _CategorySnapshot(
+        name: first.mainCategory,
+        sku: first.subCategory,
+        open: opening,
+        sold: sold,
+        bal: balance,
+        expanded: true,
+        variations: snapshots,
+      );
+    }).toList()
+      ..sort((left, right) {
+        final soldOrder = right.sold.compareTo(left.sold);
+        if (soldOrder != 0) return soldOrder;
+        final categoryOrder = left.name.compareTo(right.name);
+        return categoryOrder != 0 ? categoryOrder : left.sku.compareTo(right.sku);
+      });
+  }
+
+  String _subcategoryKey(_CategorySnapshot category) =>
+      '${category.name}\u0000${category.sku}';
 
   String _formatDate(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
@@ -588,7 +753,11 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
               crossAxisCount: 2,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 1.62,
+              childAspectRatio: MediaQuery.sizeOf(context).width < 360
+                  ? 1
+                  : MediaQuery.sizeOf(context).width < 420
+                  ? 1.2
+                  : 1.62,
               children: [
                 _metricCard(
                     label: 'Opening',
@@ -972,13 +1141,19 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
           children: [
             Row(
               children: [
-                Text(label.toUpperCase(),
+                Expanded(
+                  child: Text(
+                    label.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.w700,
                         color: _kOnSurfaceVariant,
-                        letterSpacing: .3)),
-                const Spacer(),
+                        letterSpacing: .3),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 Container(
                   width: 14,
                   height: 14,
@@ -1100,175 +1275,75 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
   // -----------------------------------------------------------------------
 
   Widget _buildCategoryBreakdown() {
-    if (_categories.isEmpty) return const SizedBox.shrink();
+    if (_stockHistoryCategories.isEmpty) {
+      return _section(
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Stock History',
+              key: Key('inventoryStockHistoryTitle'),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: _kText,
+              ),
+            ),
+            SizedBox(height: 12),
+            Text(
+              'No stock history for this period.',
+              style: TextStyle(fontSize: 12, color: _kOnSurfaceVariant),
+            ),
+          ],
+        ),
+      );
+    }
     return _section(
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                      color: _kPrimaryFixed.withValues(alpha: .4),
-                      borderRadius: BorderRadius.circular(8)),
-                  alignment: Alignment.center,
-                  child: const Icon(Icons.checkroom, size: 18, color: _kPrimary),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_categories.isNotEmpty
-                          ? _categories.first.name
-                          : 'Clothing',
-                          style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: _kText)),
-                      const SizedBox(height: 1),
-                      Text(_categories.isNotEmpty
-                          ? _categories.first.sku
-                          : 'Primary Retail Dept',
-                          style: TextStyle(
-                              fontSize: 12, color: _kOnSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(_categories.isNotEmpty
-                        ? '${_categories.first.bal} Left'
-                        : '170 Left',
-                        style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: _kPrimary)),
-                    const SizedBox(height: 1),
-                    Text(_categories.isNotEmpty
-                        ? 'Opening: ${_categories.first.open}'
-                        : 'Opening: 250',
-                        style: TextStyle(
-                            fontSize: 11, color: _kOnSurfaceVariant)),
-                  ],
-                ),
-              ],
+            const Text(
+              'Stock History',
+              key: Key('inventoryStockHistoryTitle'),
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w700, color: _kText),
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-              decoration: BoxDecoration(color: _kPale, borderRadius: BorderRadius.circular(8)),
-              child: Row(
-                children: [
-                  Text('Movement:',
-                      style: TextStyle(fontSize: 11, color: _kOnSurfaceVariant)),
-                  const SizedBox(width: 8),
-                  Text(_categories.isNotEmpty
-                      ? 'Start: ${_categories.first.open}'
-                      : 'Start: 250',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kText)),
-                  const SizedBox(width: 10),
-                  Text(_categories.isNotEmpty
-                      ? 'Sold: −${_categories.first.sold}'
-                      : 'Sold: −80',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kError)),
-                  const SizedBox(width: 10),
-                  Text(_categories.isNotEmpty
-                      ? 'Bal: ${_categories.first.bal}'
-                      : 'Bal: 170',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kPrimary)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            ..._categories.map((cat) => _subcategoryTile(cat)),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(color: _kPrimary, borderRadius: BorderRadius.circular(8)),
-              child: Row(
-                children: [
-                  Text(_categories.isNotEmpty
-                      ? 'Total ${_categories.first.name}'
-                      : 'Total Clothing',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white)),
-                  const Spacer(),
-                  Row(
-                    children: [
-                      Text(_categories.isNotEmpty
-                          ? 'Start: ${_categories.first.open}'
-                          : 'Start: 250',
-                          style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              color: Colors.white)),
-                      const SizedBox(width: 6),
-                      const Text('•',
-                          style: TextStyle(fontSize: 11, color: Colors.white)),
-                      const SizedBox(width: 6),
-                      Text(_categories.isNotEmpty
-                          ? 'Sold: ${_categories.first.sold}'
-                          : 'Sold: 80',
-                          style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              color: Colors.white)),
-                      const SizedBox(width: 6),
-                      const Text('•',
-                          style: TextStyle(fontSize: 11, color: Colors.white)),
-                      const SizedBox(width: 6),
-                      Text(_categories.isNotEmpty
-                          ? 'Bal: ${_categories.first.bal}'
-                          : 'Bal: 170',
-                          style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: _kOnPrimaryContainer,
-                              decoration: TextDecoration.underline,
-                              decorationColor: _kOnPrimaryContainer)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 12),
+            ..._stockHistoryCategories.map((cat) => _subcategoryTile(cat)),
           ],
         ),
       );
   }
 
-  Widget _subcategoryTile(_CategorySnapshot cat) => Column(
+  Widget _subcategoryTile(_CategorySnapshot cat) {
+    final key = _subcategoryKey(cat);
+    final expanded = _openSubcategories.contains(key);
+    return Column(
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(10),
             onTap: () => setState(() {
-              if (_openSubcategories.contains(cat.name)) {
-                _openSubcategories.remove(cat.name);
+              if (expanded) {
+                _openSubcategories.remove(key);
               } else {
-                _openSubcategories.add(cat.name);
+                _openSubcategories.add(key);
               }
             }),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
               decoration: BoxDecoration(
-                  color: _openSubcategories.contains(cat.name)
+                  color: expanded
                       ? _kPrimaryFixed.withValues(alpha: .2)
                       : _kPale,
                   borderRadius: BorderRadius.circular(10)),
               child: Row(
                 children: [
                   Icon(
-                    _openSubcategories.contains(cat.name)
+                    expanded
                         ? Icons.expand_less
                         : Icons.expand_more,
                     size: 16,
-                    color: _openSubcategories.contains(cat.name)
+                    color: expanded
                         ? _kPrimary
                         : _kOutline,
                   ),
@@ -1277,53 +1352,35 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(cat.name,
+                        Text('MAIN CATEGORY · ${cat.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 13,
-                                fontWeight:
-                                    cat.expanded ? FontWeight.w800 : FontWeight.w700,
-                                color: _openSubcategories.contains(cat.name)
+                                fontWeight: FontWeight.w800,
+                                color: expanded
                                     ? _kPrimary
                                     : _kText)),
                         const SizedBox(height: 1),
-                        Text('SKU: ${cat.sku}',
+                        Text('SUBCATEGORY · ${cat.sku}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 10, color: _kOutline)),
                       ],
                     ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text('${cat.bal} units',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
-                      Text('−${cat.sold} sold',
-                          style: TextStyle(fontSize: 10, color: _kError)),
-                    ],
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                        color: _kWhite,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: _kOutline.withValues(alpha: .3))),
-                    child: Text('Open: ${cat.open}',
-                        style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: _kOutline)),
                   ),
                 ],
               ),
             ),
           ),
-          if (_openSubcategories.contains(cat.name))
+          if (expanded)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
               child: _variationBreakdown(cat),
             ),
         ],
       );
+  }
 
   Widget _variationBreakdown(_CategorySnapshot cat) => Container(
         padding: const EdgeInsets.all(10),
@@ -1331,102 +1388,79 @@ class _InventoryReportsPageState extends State<InventoryReportsPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Text('Variation Breakdown',
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: _kOutline,
-                        letterSpacing: .4)),
-                const Spacer(),
-                Text('${cat.sku} Catalog',
-                    style: TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700, color: _kPrimary)),
-              ],
-            ),
+            const Text('Product / Variation History',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _kOutline,
+                    letterSpacing: .4)),
             const SizedBox(height: 10),
-            ...cat.variations.map((v) => _variationRow(v)),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Text('${cat.name} Total',
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w700, color: _kPrimary)),
-                  const Spacer(),
-                  Expanded(
-                    child: Text('Open: ${cat.open} | Sold: −${cat.sold} | Bal: ${cat.bal}',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: _kPrimary)),
-                  ),
-                ],
+            ...cat.variations.map(
+              (v) => _variationRow(
+                v,
+                mainCategory: cat.name,
+                subCategory: cat.sku,
               ),
             ),
           ],
         ),
       );
 
-  Widget _variationRow(_VariationSnapshot v) => Container(
+  Widget _variationRow(
+    _VariationSnapshot v, {
+    required String mainCategory,
+    required String subCategory,
+  }) => Container(
         margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-            color: v.bgColor ?? _kPale, borderRadius: BorderRadius.circular(8)),
-        child: Row(
+            color: _kPale, borderRadius: BorderRadius.circular(8)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (v.badge != null)
-                    Row(
-                      children: [
-                        Text(v.name,
-                            style: const TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 1),
-                          decoration: BoxDecoration(
-                              color: v.badgeBg,
-                              borderRadius: BorderRadius.circular(4)),
-                          child: Text(v.badge!,
-                              style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  color: v.badgeText,
-                                  letterSpacing: .3)),
-                        ),
-                      ],
-                    )
-                  else
-                    Text(v.name,
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700, color: _kText)),
-                  const SizedBox(height: 1),
-                  Text('Open: ${v.open}',
-                      style: TextStyle(fontSize: 10, color: _kOnSurfaceVariant)),
-                ],
-              ),
+            _historyDetail('MAIN CATEGORY', mainCategory),
+            _historyDetail('SUBCATEGORY', subCategory),
+            _historyDetail('PRODUCT / VARIATION', v.name),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                _historyMovement('Start', v.open),
+                _historyMovement('Sold', v.sold),
+                _historyMovement('Balance', v.bal),
+              ],
             ),
-            const SizedBox(width: 10),
-            Text('−${v.sold} sold',
-                style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: v.bgColor == null ? _kText : _kError)),
-            const SizedBox(width: 10),
-            Text('${v.bal} bal',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: v.bgColor == null ? FontWeight.w700 : FontWeight.w900,
-                    color: v.bgColor == null ? _kText : _kError)),
           ],
+        ),
+      );
+
+  Widget _historyDetail(String label, String value) => Padding(
+        padding: const EdgeInsets.only(bottom: 5),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label,
+                style: const TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    color: _kOutline,
+                    letterSpacing: .3)),
+            Text(value,
+                style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _kText)),
+          ],
+        ),
+      );
+
+  Widget _historyMovement(String label, int quantity) => Text(
+        '$label: $quantity',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: label == 'Sold' ? _kError : _kPrimary,
         ),
       );
 
@@ -1598,18 +1632,31 @@ class _VariationSnapshot {
     required this.open,
     required this.sold,
     required this.bal,
-    this.badge,
-    this.badgeBg,
-    this.badgeText,
-    this.bgColor,
   });
 
   final String name;
   final int open;
   final int sold;
   final int bal;
-  final String? badge;
-  final Color? badgeBg;
-  final Color? badgeText;
-  final Color? bgColor;
+}
+
+class _StockHistoryVariation {
+  _StockHistoryVariation({
+    required this.productName,
+    required this.mainCategory,
+    required this.subCategory,
+    required this.size,
+    required this.color,
+    required this.balance,
+  });
+
+  final String productName;
+  final String mainCategory;
+  final String subCategory;
+  final String size;
+  final String color;
+  final int balance;
+  int sold = 0;
+  int movementDelta = 0;
+  int recordedSales = 0;
 }

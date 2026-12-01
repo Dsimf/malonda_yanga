@@ -138,6 +138,23 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
     }
   }
 
+  void _onSaleDeleted(String saleId) {
+    final report = _report;
+    if (report != null && report['sales'] is List) {
+      setState(() {
+        _report = {
+          ...report,
+          'sales': (report['sales'] as List)
+              .where(
+                (sale) => sale is! Map || sale['id']?.toString() != saleId,
+              )
+              .toList(),
+        };
+      });
+    }
+    _loadReport();
+  }
+
   void _selectPeriod(String period) {
     // Employees only see the daily sales view.
     if (ApiClient.role == 'employee') period = 'Daily';
@@ -350,6 +367,7 @@ class _ReportsPageState extends State<ReportsPage> with RouteAware {
                             .toList()
                       : const <Map<String, dynamic>>[],
                   onDeleted: _loadReport,
+                  onSaleDeleted: _onSaleDeleted,
                 ),
                 const SizedBox(height: 11),
                 _ProductsSoldCard(
@@ -1393,10 +1411,15 @@ class _SummaryMetric extends StatelessWidget {
 }
 
 class _SalesLogCard extends StatefulWidget {
-  const _SalesLogCard({required this.sales, required this.onDeleted});
+  const _SalesLogCard({
+    required this.sales,
+    required this.onDeleted,
+    required this.onSaleDeleted,
+  });
 
   final List<Map<String, dynamic>> sales;
   final VoidCallback onDeleted;
+  final ValueChanged<String> onSaleDeleted;
 
   @override
   State<_SalesLogCard> createState() => _SalesLogCardState();
@@ -1431,10 +1454,11 @@ class _SalesLogCardState extends State<_SalesLogCard> {
     if (confirmed != true || !mounted) return;
     setState(() => _deleting = true);
     try {
-      await ApiClient.deleteSale(sale['id'] as String);
+      final saleId = sale['id'] as String;
+      await ApiClient.deleteSale(saleId);
       if (!mounted) return;
       showShopMessage(context, 'Sale deleted.');
-      widget.onDeleted();
+      widget.onSaleDeleted(saleId);
     } on ApiException catch (error) {
       if (mounted) showShopMessage(context, error.message);
     } finally {
@@ -1574,7 +1598,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => _ReturnWorkflowDialog(
+      builder: (sheetContext) => ReturnWorkflowDialog(
         sale: sale,
         eligibility: eligibility,
         onCompleted: widget.onDeleted,
@@ -1584,7 +1608,6 @@ class _SalesLogCardState extends State<_SalesLogCard> {
 
   @override
   Widget build(BuildContext context) {
-    final sales = widget.sales;
     return _ReportCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1604,7 +1627,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
           ),
           const SizedBox(height: 8),
           if (_deleting) const LinearProgressIndicator(),
-          if (sales.isEmpty)
+          if (widget.sales.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 14),
               child: Center(
@@ -1614,7 +1637,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                 ),
               ),
             ),
-          for (final sale in sales)
+          for (final sale in widget.sales)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
               decoration: const BoxDecoration(
@@ -1626,6 +1649,8 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                           ?.whereType<Map<String, dynamic>>()
                           .toList() ??
                       const <Map<String, dynamic>>[];
+                  final customerName =
+                      (sale['customer_name'] ?? '').toString().trim();
                   String itemLine(Map<String, dynamic> item) {
                     final categoryName = '${item['category'] ?? ''}'.trim();
                     final subCategoryName = '${item['sub_category'] ?? ''}'
@@ -1673,15 +1698,17 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                          fontWeight: FontWeight.w700,
                        ),
                      ),
-                     if ((sale['customer_name'] ?? '').toString().trim().isNotEmpty)
-                       Text(
-                         sale['customer_name'].toString(),
-                         style: const TextStyle(
-                           color: ShopColors.text,
-                           fontSize: 10,
-                           fontWeight: FontWeight.w600,
-                         ),
+                     Text(
+                       customerName.isEmpty ? 'Walk-in Customer' : customerName,
+                       key: Key('saleCustomer${sale['id']}'),
+                       maxLines: 1,
+                       overflow: TextOverflow.ellipsis,
+                       style: const TextStyle(
+                         color: ShopColors.text,
+                         fontSize: 10,
+                         fontWeight: FontWeight.w600,
                        ),
+                     ),
                      Text(
                        sale['sold_at']?.toString().substring(0, 16) ?? '',
                        style: const TextStyle(
@@ -2861,8 +2888,9 @@ class _DetailRow extends StatelessWidget {
 // Return / Exchange Workflow Dialog
 // ============================================================================
 
-class _ReturnWorkflowDialog extends StatefulWidget {
-  const _ReturnWorkflowDialog({
+class ReturnWorkflowDialog extends StatefulWidget {
+  const ReturnWorkflowDialog({
+    super.key,
     required this.sale,
     required this.eligibility,
     required this.onCompleted,
@@ -2873,10 +2901,10 @@ class _ReturnWorkflowDialog extends StatefulWidget {
   final VoidCallback onCompleted;
 
   @override
-  State<_ReturnWorkflowDialog> createState() => _ReturnWorkflowDialogState();
+  State<ReturnWorkflowDialog> createState() => _ReturnWorkflowDialogState();
 }
 
-class _ReturnWorkflowDialogState extends State<_ReturnWorkflowDialog> {
+class _ReturnWorkflowDialogState extends State<ReturnWorkflowDialog> {
   int _step = 1;
   bool _processing = false;
   
@@ -3030,9 +3058,25 @@ class _ReturnWorkflowDialogState extends State<_ReturnWorkflowDialog> {
             children: [
               const Icon(Icons.receipt_long_rounded, color: ShopColors.primary, size: 18),
               const SizedBox(width: 8),
-              Text('Sale ${sale['id']}', style: const TextStyle(color: ShopColors.text, fontSize: 12, fontWeight: FontWeight.w700)),
-              const Spacer(),
-              Text(sale['sold_at']?.toString().substring(0, 16) ?? '', style: const TextStyle(color: ShopColors.muted, fontSize: 10)),
+              Expanded(
+                child: Text(
+                  'Sale ${sale['id']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: ShopColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                sale['sold_at']?.toString().substring(0, 16) ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: ShopColors.muted, fontSize: 10),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -3166,6 +3210,16 @@ class _ReturnWorkflowDialogState extends State<_ReturnWorkflowDialog> {
         ...selectedItems.map((item) => _ExchangeItemCard(
           returnItem: item,
           exchangeData: _exchangeData[item.saleItemId]!,
+          replacementVariants:
+              _exchangeData[item.saleItemId]!.replacementVariants,
+          onSizeChanged: (size) => _selectReplacementSize(
+            _exchangeData[item.saleItemId]!,
+            size,
+          ),
+          onColorChanged: (color) => _selectReplacementColor(
+            _exchangeData[item.saleItemId]!,
+            color,
+          ),
           onPickProduct: () => _pickReplacementProduct(item),
         )),
         const SizedBox(height: 12),
@@ -3303,7 +3357,11 @@ Container(
       // Check all exchange items have replacement products
       for (final item in selectedItems) {
         final exch = _exchangeData[item.saleItemId];
-        if (exch?.replacementProductId == null) return false;
+        if (exch?.replacementProductId == null ||
+            (exch!.replacementVariants.isNotEmpty &&
+                exch.replacementVariantId == null)) {
+          return false;
+        }
       }
     }
     return true;
@@ -3385,32 +3443,166 @@ Container(
     try {
       final products = await ApiClient.products();
       if (!mounted) return;
+      final availableProducts = products
+          .where(
+            (product) => _hasReplacementStock(
+              product,
+              requiredQuantity: returnItem.returnQuantity,
+            ),
+          )
+          .toList();
+      if (availableProducts.isEmpty) {
+        showShopMessage(
+          context,
+          'No products have enough stock for this exchange.',
+        );
+        return;
+      }
       final selected = await showDialog<Map<String, dynamic>>(
         context: context,
         builder: (dialogContext) => SimpleDialog(
           title: const Text('Pick Replacement Product'),
           children: [
-            for (final p in products)
+            for (final p in availableProducts)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(dialogContext, p),
-                child: Text('${p['name']} (${p['size'] ?? ''} • ${p['color'] ?? ''})'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(p['name']?.toString() ?? 'Unknown product'),
+                    Text(
+                      _replacementAvailabilityLabel(
+                        p,
+                        requiredQuantity: returnItem.returnQuantity,
+                      ),
+                      style: const TextStyle(
+                        color: ShopColors.muted,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
               ),
           ],
         ),
       );
-      if (selected == null) return;
+      if (selected == null || !mounted) return;
       final ex = _exchangeData[returnItem.saleItemId]!;
       ex.replacementProductId = selected['id']?.toString();
-      ex.replacementVariantId = selected['variant_id']?.toString();
       ex.replacementProductName = selected['name']?.toString();
-      ex.replacementSize = selected['size']?.toString();
-      ex.replacementColor = selected['color']?.toString();
-      ex.replacementUnitPrice = (selected['selling_price'] as num?)?.toDouble() ?? (selected['price'] as num?)?.toDouble() ?? 0;
+      ex.replacementBasePrice =
+          (selected['selling_price'] as num?)?.toDouble() ??
+          (selected['price'] as num?)?.toDouble() ??
+          0;
+      ex.replacementUnitPrice = ex.replacementBasePrice;
+      ex.replacementVariants = _availableReplacementVariants(
+        selected,
+        requiredQuantity: returnItem.returnQuantity,
+      );
+      if (ex.replacementVariants.isNotEmpty) {
+        _setReplacementVariant(ex, ex.replacementVariants.first);
+      } else {
+        ex.replacementVariantId = selected['variant_id']?.toString();
+        ex.replacementSize = selected['size']?.toString();
+        ex.replacementColor = selected['color']?.toString();
+      }
       ex.replacementQuantity = returnItem.returnQuantity;
       setState(() {});
     } on ApiException catch (error) {
       if (mounted) showShopMessage(context, error.message);
     }
+  }
+
+  List<Map<String, dynamic>> _availableReplacementVariants(
+    Map<String, dynamic> product, {
+    required int requiredQuantity,
+  }) {
+    final variants = product['variants'];
+    if (variants is! List) return [];
+    return variants.whereType<Map<String, dynamic>>().where((variant) {
+      final id = variant['id']?.toString().trim() ?? '';
+      final size = variant['size']?.toString().trim() ?? '';
+      final stock = (variant['stock'] as num?)?.toInt() ?? 0;
+      return id.isNotEmpty && size.isNotEmpty && stock >= requiredQuantity;
+    }).toList();
+  }
+
+  bool _hasReplacementStock(
+    Map<String, dynamic> product, {
+    required int requiredQuantity,
+  }) {
+    if (product['id']?.toString().trim().isNotEmpty != true) return false;
+    final variants = product['variants'];
+    if (variants is List && variants.isNotEmpty) {
+      return _availableReplacementVariants(
+        product,
+        requiredQuantity: requiredQuantity,
+      ).isNotEmpty;
+    }
+    final stock =
+        (product['quantity'] as num?)?.toInt() ??
+        (product['stock'] as num?)?.toInt() ??
+        0;
+    return stock >= requiredQuantity;
+  }
+
+  String _replacementAvailabilityLabel(
+    Map<String, dynamic> product, {
+    required int requiredQuantity,
+  }) {
+    final variants = _availableReplacementVariants(
+      product,
+      requiredQuantity: requiredQuantity,
+    );
+    if (variants.isEmpty) {
+      final stock =
+          (product['quantity'] as num?)?.toInt() ??
+          (product['stock'] as num?)?.toInt() ??
+          0;
+      return '$stock in stock';
+    }
+    final variantStock = variants.fold<int>(
+      0,
+      (total, variant) => total + ((variant['stock'] as num?)?.toInt() ?? 0),
+    );
+    return '${variants.length} variants · $variantStock in stock';
+  }
+
+  void _selectReplacementSize(_ExchangeItemData exchangeData, String? size) {
+    if (size == null) return;
+    final sizeVariants = exchangeData.replacementVariants
+        .where((variant) => variant['size']?.toString() == size)
+        .toList();
+    if (sizeVariants.isEmpty) return;
+    final variant = sizeVariants.firstWhere(
+      (option) => option['color']?.toString() == exchangeData.replacementColor,
+      orElse: () => sizeVariants.first,
+    );
+    setState(() => _setReplacementVariant(exchangeData, variant));
+  }
+
+  void _selectReplacementColor(_ExchangeItemData exchangeData, String? color) {
+    if (color == null) return;
+    for (final variant in exchangeData.replacementVariants) {
+      if (variant['size']?.toString() == exchangeData.replacementSize &&
+          variant['color']?.toString() == color) {
+        setState(() => _setReplacementVariant(exchangeData, variant));
+        return;
+      }
+    }
+  }
+
+  void _setReplacementVariant(
+    _ExchangeItemData exchangeData,
+    Map<String, dynamic> variant,
+  ) {
+    exchangeData.replacementVariantId = variant['id']?.toString();
+    exchangeData.replacementSize = variant['size']?.toString();
+    exchangeData.replacementColor = variant['color']?.toString();
+    exchangeData.replacementUnitPrice =
+        (variant['selling_price'] as num?)?.toDouble() ??
+        (variant['price'] as num?)?.toDouble() ??
+        exchangeData.replacementBasePrice;
   }
 }
 
@@ -3480,7 +3672,9 @@ class _ExchangeItemData {
   String? replacementProductName;
   String? replacementSize;
   String? replacementColor;
+  List<Map<String, dynamic>> replacementVariants = [];
   int replacementQuantity = 1;
+  double replacementBasePrice = 0;
   double replacementUnitPrice = 0;
 }
 
@@ -3660,15 +3854,35 @@ class _ExchangeItemCard extends StatelessWidget {
   const _ExchangeItemCard({
     required this.returnItem,
     required this.exchangeData,
+    required this.replacementVariants,
+    required this.onSizeChanged,
+    required this.onColorChanged,
     required this.onPickProduct,
   });
 
   final _ReturnItemData returnItem;
   final _ExchangeItemData exchangeData;
+  final List<Map<String, dynamic>> replacementVariants;
+  final ValueChanged<String?> onSizeChanged;
+  final ValueChanged<String?> onColorChanged;
   final VoidCallback onPickProduct;
 
   @override
   Widget build(BuildContext context) {
+    final sizes = replacementVariants
+        .map((variant) => variant['size']?.toString() ?? '')
+        .where((size) => size.isNotEmpty)
+        .toSet()
+        .toList();
+    final colors = replacementVariants
+        .where(
+          (variant) =>
+              variant['size']?.toString() == exchangeData.replacementSize,
+        )
+        .map((variant) => variant['color']?.toString() ?? '')
+        .where((color) => color.isNotEmpty)
+        .toSet()
+        .toList();
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
@@ -3696,14 +3910,52 @@ class _ExchangeItemCard extends StatelessWidget {
               const SizedBox(height: 8),
               Text('Replacement: ${exchangeData.replacementProductName}',
                   style: const TextStyle(color: ShopColors.primary, fontSize: 11, fontWeight: FontWeight.w600)),
-              Row(
-                children: [
-                  Text('Size: ${exchangeData.replacementSize ?? '-'}  Color: ${exchangeData.replacementColor ?? '-'}',
-                      style: const TextStyle(fontSize: 10)),
-                  const SizedBox(width: 12),
-                  Text('Qty: ${exchangeData.replacementQuantity}  Price: K${exchangeData.replacementUnitPrice.toStringAsFixed(2)}',
-                      style: const TextStyle(fontSize: 10)),
+              if (replacementVariants.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                ShopDropdown<String>(
+                  key: Key(
+                    'returnReplacementSizeDropdown-'
+                    '${returnItem.saleItemId}-${exchangeData.replacementProductId}',
+                  ),
+                  value: sizes.contains(exchangeData.replacementSize)
+                      ? exchangeData.replacementSize
+                      : null,
+                  label: 'Size',
+                  icon: Icons.straighten_rounded,
+                  options: sizes,
+                  display: (size) => size,
+                  onChanged: onSizeChanged,
+                ),
+                if (colors.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ShopDropdown<String>(
+                    key: Key(
+                      'returnReplacementColorDropdown-'
+                      '${returnItem.saleItemId}-'
+                      '${exchangeData.replacementProductId}-'
+                      '${exchangeData.replacementSize}',
+                    ),
+                    value: colors.contains(exchangeData.replacementColor)
+                        ? exchangeData.replacementColor
+                        : null,
+                    label: 'Colour',
+                    icon: Icons.palette_outlined,
+                    options: colors,
+                    display: (color) => color,
+                    onChanged: onColorChanged,
+                  ),
                 ],
+              ] else
+                Text(
+                  'Size: ${exchangeData.replacementSize ?? '-'}  '
+                  'Color: ${exchangeData.replacementColor ?? '-'}',
+                  style: const TextStyle(fontSize: 10),
+                ),
+              const SizedBox(height: 6),
+              Text(
+                'Qty: ${exchangeData.replacementQuantity}  '
+                'Price: K${exchangeData.replacementUnitPrice.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 10),
               ),
             ],
           ],

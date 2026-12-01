@@ -1545,6 +1545,44 @@ async def list_stock_movements(
         raise
 
 
+@app.get("/inventory/stock-movements")
+async def list_inventory_stock_movements(
+    start_date: date = Query(),
+    user: dict[str, Any] = Depends(current_user),
+    token: str = Depends(_bearer_token),
+) -> list[dict[str, Any]]:
+    shop = await _owned_shop(user, token)
+    page_size = 1000
+    offset = 0
+    movements = []
+    while True:
+        try:
+            page = await _table(
+                "GET",
+                "stock_movements",
+                token,
+                params={
+                    "select": (
+                        "id,product_id,variant_id,movement_type,quantity_delta,"
+                        "created_at,sale_id"
+                    ),
+                    "shop_id": f"eq.{shop['id']}",
+                    "created_at": f"gte.{_zambia_boundary(start_date)}",
+                    "order": "created_at.asc,id.asc",
+                    "limit": str(page_size),
+                    "offset": str(offset),
+                },
+            )
+        except HTTPException as error:
+            if error.status_code == 404:
+                return []
+            raise
+        movements.extend(page)
+        if len(page) < page_size:
+            return movements
+        offset += page_size
+
+
 @app.patch("/products/{product_id}")
 async def update_product(
     product_id: str,
@@ -2979,7 +3017,10 @@ async def reports(
             "sale_items",
             token,
             params={
-                "select": "sale_id,product_id,product_name,quantity,unit_price,unit_cost",
+                "select": (
+                    "sale_id,product_id,product_name,quantity,unit_price,unit_cost,"
+                    "variant_id,size,color"
+                ),
                 "sale_id": f"in.({','.join(sale_ids)})",
             },
         )

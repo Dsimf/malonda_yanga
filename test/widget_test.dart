@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -6,7 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:malonda_yanga/main.dart';
-import 'package:malonda_yanga/pages/login_page.dart' show LoginPage, loginPrefsDisabledForTests;
+import 'package:malonda_yanga/pages/login_page.dart'
+    show LoginPage, loginPrefsDisabledForTests;
 import 'package:malonda_yanga/pages/add_product_page.dart';
 import 'package:malonda_yanga/pages/inventory_page.dart';
 import 'package:malonda_yanga/pages/inventory_report_page.dart';
@@ -130,10 +132,7 @@ void main() {
   ) async {
     await tester.pumpWidget(const Urban7App());
 
-    expect(
-      find.textContaining('Run Your Fashion Store'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Run Your Fashion Store'), findsOneWidget);
     final background = tester.widget<Image>(
       find.byKey(const Key('landingBackgroundImage')),
     );
@@ -264,7 +263,9 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> selectFromDropdown(String key, String option) async {
-      final dropdown = tester.widget<ShopDropdown<String>>(find.byKey(Key(key)));
+      final dropdown = tester.widget<ShopDropdown<String>>(
+        find.byKey(Key(key)),
+      );
       dropdown.onChanged(option);
       await tester.pumpAndSettle();
     }
@@ -285,59 +286,64 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('add product accepts comma decimals and submits the variant matrix', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(800, 2000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'add product accepts comma decimals and submits the variant matrix',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(800, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: const AddProductPage(),
-        routes: {'/inventory': (_) => const Scaffold(body: Text('Inventory'))},
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    Future<void> enterField(String key, String value) async {
-      final finder = find.byKey(Key(key));
-      await tester.ensureVisible(finder);
-      await tester.enterText(finder, value);
-    }
-
-    Future<void> selectFromDropdown(String key, String option) async {
-      final dropdown = tester.widget<ShopDropdown<String>>(find.byKey(Key(key)));
-      dropdown.onChanged(option);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: const AddProductPage(),
+          routes: {
+            '/inventory': (_) => const Scaffold(body: Text('Inventory')),
+          },
+        ),
+      );
       await tester.pumpAndSettle();
-    }
 
-    await enterField('addProductCategoryField', 'T-Shirts');
-    await enterField('addProductNameField', 'Test Shirt');
-    // No defaults: pick two sizes and two colours from the dropdowns.
-    await selectFromDropdown('productSizeDropdown', 'S');
-    await selectFromDropdown('productSizeDropdown', 'M');
-    await selectFromDropdown('productColourDropdown', 'Black');
-    await selectFromDropdown('productColourDropdown', 'White');
+      Future<void> enterField(String key, String value) async {
+        final finder = find.byKey(Key(key));
+        await tester.ensureVisible(finder);
+        await tester.enterText(finder, value);
+      }
 
-    await enterField('addProductCostPriceField', '12,50');
-    await enterField('addProductRetailPriceField', '19.99');
-    await enterField('addProductSkuField', 'TEST-SHIRT-001');
+      Future<void> selectFromDropdown(String key, String option) async {
+        final dropdown = tester.widget<ShopDropdown<String>>(
+          find.byKey(Key(key)),
+        );
+        dropdown.onChanged(option);
+        await tester.pumpAndSettle();
+      }
 
-    final saveButton = find.text('Save Product & Variants');
-    await tester.tap(saveButton);
-    await tester.pumpAndSettle();
+      await enterField('addProductCategoryField', 'T-Shirts');
+      await enterField('addProductNameField', 'Test Shirt');
+      // No defaults: pick two sizes and two colours from the dropdowns.
+      await selectFromDropdown('productSizeDropdown', 'S');
+      await selectFromDropdown('productSizeDropdown', 'M');
+      await selectFromDropdown('productColourDropdown', 'Black');
+      await selectFromDropdown('productColourDropdown', 'White');
 
-    expect(find.text('Inventory'), findsOneWidget);
-    final request = jsonDecode(_lastProductRequest!.body) as Map;
-    expect(request['name'], 'Test Shirt');
-    expect(request['sku'], 'TEST-SHIRT-001');
-    expect(request['cost'], 12.5);
-    expect(request['price'], 19.99);
-    // 2 selected sizes × 2 selected colours = 4 variant combinations.
-    expect((request['variants'] as List).length, 4);
-  });
+      await enterField('addProductCostPriceField', '12,50');
+      await enterField('addProductRetailPriceField', '19.99');
+      await enterField('addProductSkuField', 'TEST-SHIRT-001');
+
+      final saveButton = find.text('Save Product & Variants');
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Inventory'), findsOneWidget);
+      final request = jsonDecode(_lastProductRequest!.body) as Map;
+      expect(request['name'], 'Test Shirt');
+      expect(request['sku'], 'TEST-SHIRT-001');
+      expect(request['cost'], 12.5);
+      expect(request['price'], 19.99);
+      // 2 selected sizes × 2 selected colours = 4 variant combinations.
+      expect((request['variants'] as List).length, 4);
+    },
+  );
 
   testWidgets(
     'reports supports period, date, product filter and chart selection',
@@ -366,7 +372,9 @@ void main() {
       await tester.ensureVisible(
         find.byKey(const Key('reportCategoryAll Categories')),
       );
-      await tester.tap(find.byKey(const Key('reportCategoryJackets & Hoodies')));
+      await tester.tap(
+        find.byKey(const Key('reportCategoryJackets & Hoodies')),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Showing 1 items'), findsOneWidget);
       expect(find.text('Hoodie Jacket'), findsOneWidget);
@@ -382,6 +390,732 @@ void main() {
     },
   );
 
+  testWidgets('return item sheet fits narrow screens with long sale IDs', (
+    WidgetTester tester,
+  ) async {
+    const saleId = '00000000-0000-0000-0000-000000000001';
+    final sale = {
+      'id': saleId,
+      'sold_at': DateTime.now().toIso8601String(),
+      'customer_name': 'Walk-in Customer',
+      'payment_method': 'Cash',
+    };
+    final eligibility = {
+      'items': [
+        {
+          'sale_item_id': 'sale-item-1',
+          'product_name': 'Classic T-Shirt',
+          'size': 'M',
+          'color': 'Black',
+          'original_quantity': 1,
+          'previously_returned': 0,
+          'eligible_quantity': 1,
+          'unit_price': 450,
+        },
+      ],
+    };
+
+    for (final width in [320.0, 360.0, 390.0]) {
+      tester.view.physicalSize = Size(width, 844);
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => ReturnWorkflowDialog(
+                      sale: sale,
+                      eligibility: eligibility,
+                      onCompleted: () {},
+                    ),
+                  ),
+                  child: const Text('Open return sheet'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open return sheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Select Items to Return'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byIcon(Icons.close_rounded).last);
+      await tester.pumpAndSettle();
+    }
+
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  });
+
+  testWidgets('return exchange retains the selected product size and variant', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic>? exchangeRequest;
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.url.path == '/products') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'replacement-product',
+                'name': 'Replacement Tee',
+                'price': 500,
+                'variants': [
+                  {
+                    'id': 'variant-xs-black',
+                    'size': 'XS',
+                    'color': 'Black',
+                    'stock': 0,
+                  },
+                  {
+                    'id': 'variant-s-black',
+                    'size': 'S',
+                    'color': 'Black',
+                    'stock': 2,
+                  },
+                  {
+                    'id': 'variant-m-black',
+                    'size': 'M',
+                    'color': 'Black',
+                    'stock': 3,
+                  },
+                  {
+                    'id': 'variant-m-white',
+                    'size': 'M',
+                    'color': 'White',
+                    'stock': 2,
+                  },
+                  {
+                    'id': 'variant-m-yellow',
+                    'size': 'M',
+                    'color': 'Yellow',
+                    'stock': 1,
+                  },
+                ],
+              },
+              {
+                'id': 'out-of-stock-product',
+                'name': 'Out of Stock Product',
+                'quantity': 0,
+              },
+              {
+                'id': 'insufficient-stock-product',
+                'name': 'Insufficient Stock Product',
+                'price': 300,
+                'variants': [
+                  {
+                    'id': 'variant-l-red',
+                    'size': 'L',
+                    'color': 'Red',
+                    'stock': 1,
+                  },
+                ],
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.url.path == '/returns') {
+          return http.Response(
+            jsonEncode({'return_id': 'return-1'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.url.path == '/returns/return-1/exchange') {
+          exchangeRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'status': 'processed'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.url.path == '/returns/return-1/complete') {
+          return http.Response(
+            jsonEncode({'status': 'complete'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => ReturnWorkflowDialog(
+                    sale: {
+                      'id': 'sale-1',
+                      'sold_at': DateTime.now().toIso8601String(),
+                      'customer_name': 'Test Customer',
+                      'payment_method': 'Cash',
+                    },
+                    eligibility: {
+                      'items': [
+                        {
+                          'sale_item_id': 'sale-item-1',
+                          'product_name': 'Original Tee',
+                          'size': 'L',
+                          'color': 'Blue',
+                          'original_quantity': 2,
+                          'previously_returned': 0,
+                          'eligible_quantity': 2,
+                          'unit_price': 450,
+                        },
+                      ],
+                    },
+                    onCompleted: () {},
+                  ),
+                ),
+                child: const Text('Open return sheet'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open return sheet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.add_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.add_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue to Resolution'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exchange'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pick Product'));
+    await tester.pumpAndSettle();
+    expect(find.text('Out of Stock Product'), findsNothing);
+    expect(find.text('Insufficient Stock Product'), findsNothing);
+    await tester.tap(find.text('Replacement Tee'));
+    await tester.pumpAndSettle();
+
+    final sizeKey = const Key(
+      'returnReplacementSizeDropdown-sale-item-1-replacement-product',
+    );
+    var colorKey = const Key(
+      'returnReplacementColorDropdown-sale-item-1-replacement-product-S',
+    );
+    expect(find.byKey(sizeKey), findsOneWidget);
+    final sizeDropdown = tester.widget<ShopDropdown<String>>(
+      find.byKey(sizeKey),
+    );
+    expect(sizeDropdown.options, containsAll(['S', 'M']));
+    expect(sizeDropdown.options, isNot(contains('XS')));
+    await tester.tap(find.byKey(sizeKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('M').last);
+    await tester.pumpAndSettle();
+    colorKey = const Key(
+      'returnReplacementColorDropdown-sale-item-1-replacement-product-M',
+    );
+    final colorDropdown = tester.widget<ShopDropdown<String>>(
+      find.byKey(colorKey),
+    );
+    expect(colorDropdown.options, containsAll(['Black', 'White']));
+    expect(colorDropdown.options, isNot(contains('Yellow')));
+    await tester.tap(find.byKey(colorKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('White').last);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ShopDropdown<String>>(find.byKey(sizeKey)).value, 'M');
+    expect(
+      tester.widget<ShopDropdown<String>>(find.byKey(colorKey)).value,
+      'White',
+    );
+    await tester.tap(find.byKey(sizeKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('S').last);
+    await tester.pumpAndSettle();
+    colorKey = const Key(
+      'returnReplacementColorDropdown-sale-item-1-replacement-product-S',
+    );
+    expect(
+      tester.widget<ShopDropdown<String>>(find.byKey(colorKey)).value,
+      'Black',
+    );
+    await tester.tap(find.byKey(sizeKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('M').last);
+    await tester.pumpAndSettle();
+    colorKey = const Key(
+      'returnReplacementColorDropdown-sale-item-1-replacement-product-M',
+    );
+    await tester.tap(find.byKey(colorKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('White').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Continue to Confirm'));
+    await tester.tap(find.text('Continue to Confirm'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Process Return'));
+    await tester.tap(find.text('Process Return'));
+    await tester.pumpAndSettle();
+
+    expect(exchangeRequest?['replacement_variant_id'], 'variant-m-white');
+    expect(exchangeRequest?['replacement_product_id'], 'replacement-product');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sales log shows each customer name and walk-in fallback', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final sales = [
+      {
+        'id': 'sale-john',
+        'customer_name': 'John Banda',
+        'total': 450,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': <Map<String, dynamic>>[],
+      },
+      {
+        'id': 'sale-mary',
+        'customer_name': 'Mary Phiri',
+        'total': 250,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': <Map<String, dynamic>>[],
+      },
+      {
+        'id': 'sale-walk-in',
+        'total': 120,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': <Map<String, dynamic>>[],
+      },
+    ];
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.url.path == '/reports') {
+          final response = await _mockApi(request);
+          final report = jsonDecode(response.body) as Map<String, dynamic>;
+          report['sales'] = sales;
+          report['total_sales'] = 820;
+          report['total_cost'] = 0;
+          report['gross_profit'] = 820;
+          report['net_profit'] = 820;
+          report['total_expenses'] = 0;
+          report['total_discounts'] = 0;
+          report['sale_count'] = 3;
+          return http.Response(
+            jsonEncode(report),
+            response.statusCode,
+            headers: response.headers,
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    await tester.pumpWidget(const MaterialApp(home: ReportsPage()));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Sales Log'), 300);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('saleCustomersale-john')), findsOneWidget);
+    expect(find.text('John Banda'), findsOneWidget);
+    expect(find.text('Mary Phiri'), findsOneWidget);
+    expect(find.text('Walk-in Customer'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('saleCustomersale-john'))).data,
+      'John Banda',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('saleCustomersale-mary'))).data,
+      'Mary Phiri',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('saleCustomersale-walk-in')))
+          .data,
+      'Walk-in Customer',
+    );
+    expect(find.byKey(const Key('viewSalesale-john')), findsOneWidget);
+    expect(find.text('Sale Details'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sales log deletes immediately and refreshes the report', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final sales = <Map<String, dynamic>>[
+      {
+        'id': 'sale-delete',
+        'customer_name': 'Customer to Delete',
+        'total': 450,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': <Map<String, dynamic>>[],
+      },
+      {
+        'id': 'sale-keep',
+        'customer_name': 'Customer to Keep',
+        'total': 250,
+        'sold_at': DateTime.now().toIso8601String(),
+        'payment_method': 'Cash',
+        'sale_type': 'Walk-in',
+        'items': <Map<String, dynamic>>[],
+      },
+    ];
+    final reportRefresh = Completer<http.Response>();
+    var reportRequests = 0;
+    var deleteAttempts = 0;
+    http.Request? pendingRefreshRequest;
+
+    Future<http.Response> reportResponse(
+      http.Request request,
+      List<Map<String, dynamic>> reportSales,
+    ) async {
+      final response = await _mockApi(request);
+      final report = jsonDecode(response.body) as Map<String, dynamic>;
+      final total = reportSales.fold<double>(
+        0,
+        (sum, sale) => sum + (sale['total'] as num).toDouble(),
+      );
+      report['sales'] = reportSales;
+      report['total_sales'] = total;
+      report['total_cost'] = 0;
+      report['gross_profit'] = total;
+      report['net_profit'] = total;
+      report['total_expenses'] = 0;
+      report['total_discounts'] = 0;
+      report['sale_count'] = reportSales.length;
+      return http.Response(
+        jsonEncode(report),
+        response.statusCode,
+        headers: response.headers,
+        request: request,
+      );
+    }
+
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.url.path == '/reports') {
+          reportRequests++;
+          if (reportRequests == 1) return reportResponse(request, sales);
+          pendingRefreshRequest = request;
+          return reportRefresh.future;
+        }
+        if (request.method == 'DELETE' &&
+            request.url.path == '/sales/sale-delete') {
+          deleteAttempts++;
+          if (deleteAttempts == 1) {
+            return http.Response(
+              jsonEncode({'detail': 'Sale cannot be deleted.'}),
+              500,
+              headers: {'content-type': 'application/json'},
+              request: request,
+            );
+          }
+          sales.removeWhere((sale) => sale['id'] == 'sale-delete');
+          return http.Response('', 204, request: request);
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    await tester.pumpWidget(const MaterialApp(home: ReportsPage()));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('reportValNetProfit'))).data,
+      'K700',
+    );
+    await tester.scrollUntilVisible(find.text('Sales Log'), 300);
+    final deleteKey = const Key('deleteSalesale-delete');
+    await tester.ensureVisible(find.byKey(deleteKey));
+
+    await tester.tap(find.byKey(deleteKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Sale cannot be deleted.'), findsOneWidget);
+    expect(find.byKey(deleteKey), findsOneWidget);
+
+    await tester.tap(find.byKey(deleteKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+
+    expect(deleteAttempts, 2);
+    expect(pendingRefreshRequest, isNotNull);
+    expect(find.byKey(deleteKey), findsNothing);
+    expect(find.byKey(const Key('deleteSalesale-keep')), findsOneWidget);
+
+    reportRefresh.complete(await reportResponse(pendingRefreshRequest!, sales));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('reportValNetProfit'))).data,
+      'K250',
+    );
+    expect(find.byKey(deleteKey), findsNothing);
+    expect(find.byKey(const Key('deleteSalesale-keep')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('inventory stock history shows period and variation details', (
+    WidgetTester tester,
+  ) async {
+    final teeId = 'product-tee';
+    final beltId = 'product-belt';
+    final variants = <Map<String, dynamic>>[
+      {
+        'id': 'variant-tee-m-black',
+        'product_id': teeId,
+        'size': 'M',
+        'color': 'Black',
+        'stock': 15,
+      },
+      {
+        'id': 'variant-tee-l-blue',
+        'product_id': teeId,
+        'size': 'L',
+        'color': 'Blue',
+        'stock': 8,
+      },
+      {
+        'id': 'variant-belt-s-brown',
+        'product_id': beltId,
+        'size': 'S',
+        'color': 'Brown',
+        'stock': 4,
+      },
+    ];
+    final products = <Map<String, dynamic>>[
+      {
+        'id': teeId,
+        'name': 'Classic Tee',
+        'category': 'Clothing',
+        'sub_category': 'T-Shirts',
+        'quantity': 23,
+        'variants': variants.take(2).toList(),
+      },
+      {
+        'id': beltId,
+        'name': 'Leather Belt',
+        'category': 'Accessories',
+        'sub_category': 'Belts',
+        'quantity': 4,
+        'variants': [variants.last],
+      },
+    ];
+    final today = DateUtils.dateOnly(DateTime.now());
+    String dateParam(DateTime date) => date.toIso8601String().substring(0, 10);
+    final periodStarts = <String>[
+      dateParam(today),
+      dateParam(today.subtract(const Duration(days: 6))),
+      dateParam(DateTime(today.year, today.month, 1)),
+      dateParam(DateTime(today.year, 1, 1)),
+    ];
+    final requestedStarts = <String>[];
+    int salesForStart(String start) {
+      final parsed = DateTime.parse(start);
+      final startDay = DateTime(parsed.year, parsed.month, parsed.day);
+      final daysAgo = today.difference(startDay).inDays;
+      if (daysAgo == 0) return 5;
+      if (daysAgo <= 6) return 7;
+      if (daysAgo <= 31) return 8;
+      return 9;
+    }
+
+    ApiClient.configureForTesting(
+      MockClient((request) async {
+        if (request.url.path == '/products') {
+          return http.Response(
+            jsonEncode(products),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (request.url.path == '/reports') {
+          final response = await _mockApi(request);
+          final report = jsonDecode(response.body) as Map<String, dynamic>;
+          final start = request.url.queryParameters['start_date']!;
+          final teeSold = salesForStart(start);
+          report['items'] = [
+            {
+              'product_id': teeId,
+              'variant_id': 'variant-tee-m-black',
+              'size': 'M',
+              'color': 'Black',
+              'quantity': teeSold,
+            },
+            {
+              'product_id': teeId,
+              'variant_id': 'variant-tee-l-blue',
+              'size': 'L',
+              'color': 'Blue',
+              'quantity': 1,
+            },
+            {
+              'product_id': beltId,
+              'variant_id': 'variant-belt-s-brown',
+              'size': 'S',
+              'color': 'Brown',
+              'quantity': 2,
+            },
+          ];
+          report['top_products'] = [];
+          return http.Response(
+            jsonEncode(report),
+            response.statusCode,
+            headers: response.headers,
+            request: request,
+          );
+        }
+        if (request.url.path == '/inventory/stock-movements') {
+          final start = request.url.queryParameters['start_date']!;
+          requestedStarts.add(start);
+          final teeSold = salesForStart(start);
+          return http.Response(
+            jsonEncode([
+              {
+                'product_id': teeId,
+                'variant_id': 'variant-tee-m-black',
+                'movement_type': 'sale',
+                'quantity_delta': -teeSold,
+                'sale_id': 'sale-tee',
+              },
+              {
+                'product_id': teeId,
+                'variant_id': 'variant-tee-l-blue',
+                'movement_type': 'sale',
+                'quantity_delta': -1,
+                'sale_id': 'sale-tee-l',
+              },
+              {
+                'product_id': teeId,
+                'variant_id': 'variant-tee-l-blue',
+                'movement_type': 'restock',
+                'quantity_delta': 3,
+                'sale_id': null,
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        return _mockApi(request);
+      }),
+    );
+    await ApiClient.login('owner@example.com', 'demo-password');
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: InventoryReportsPage(embedded: true)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -1800));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const Key('inventoryStockHistoryTitle')),
+    );
+    void expectVariationMovements(String start) {
+      final teeSold = salesForStart(start);
+      expect(find.text('Classic Tee – Size M, Black'), findsOneWidget);
+      expect(find.text('Classic Tee – Size L, Blue'), findsOneWidget);
+      expect(find.text('MAIN CATEGORY · Clothing'), findsOneWidget);
+      expect(find.text('SUBCATEGORY · T-Shirts'), findsOneWidget);
+      expect(find.text('Start: ${15 + teeSold}'), findsOneWidget);
+      expect(find.text('Sold: $teeSold'), findsOneWidget);
+      expect(find.text('Balance: 15'), findsOneWidget);
+      expect(find.text('Start: 6'), findsNWidgets(2));
+      expect(find.text('Sold: 2'), findsOneWidget);
+      expect(find.text('Balance: 4'), findsOneWidget);
+    }
+
+    expectVariationMovements(periodStarts.first);
+    expect(find.text('MAIN CATEGORY · Accessories'), findsOneWidget);
+    expect(find.text('SUBCATEGORY · Belts'), findsOneWidget);
+    expect(find.text('Leather Belt – Size S, Brown'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    for (var index = 1; index < periodStarts.length; index++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, 1800));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(['Week', 'Month', 'Year'][index - 1]));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).first, const Offset(0, -1800));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('inventoryStockHistoryTitle')),
+      );
+      expectVariationMovements(periodStarts[index]);
+      expect(tester.takeException(), isNull);
+    }
+
+    expect(requestedStarts, periodStarts);
+    tester.view.physicalSize = const Size(320, 844);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 1800));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -1800));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const Key('inventoryStockHistoryTitle')),
+    );
+    expectVariationMovements(periodStarts.last);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('reports hub switches cleanly between sales and inventory', (
     WidgetTester tester,
   ) async {
@@ -395,7 +1129,10 @@ void main() {
 
     // Both pages stay mounted (state preserved) but only one is active.
     expect(find.byType(ReportsPage), findsOneWidget);
-    expect(find.byType(InventoryReportsPage, skipOffstage: false), findsOneWidget);
+    expect(
+      find.byType(InventoryReportsPage, skipOffstage: false),
+      findsOneWidget,
+    );
     expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index, 0);
 
     await tester.tap(find.text('Inventory Reports'));
@@ -636,42 +1373,56 @@ void main() {
 
   // Error bodies of every shape the API can produce must turn into a
   // readable ApiException — never a Dart type error masking the status.
-  test('API errors map every response body shape to a readable message', () async {
-    Future<void> expectMessage(Object? body, int status, String expected) async {
-      ApiClient.configureForTesting(
-        MockClient(
-          (request) async => http.Response(
-            body == null ? '' : jsonEncode(body),
-            status,
-            headers: {'content-type': 'application/json'},
+  test(
+    'API errors map every response body shape to a readable message',
+    () async {
+      Future<void> expectMessage(
+        Object? body,
+        int status,
+        String expected,
+      ) async {
+        ApiClient.configureForTesting(
+          MockClient(
+            (request) async => http.Response(
+              body == null ? '' : jsonEncode(body),
+              status,
+              headers: {'content-type': 'application/json'},
+            ),
           ),
-        ),
-      );
-      try {
-        await ApiClient.products();
-        fail('Expected an ApiException');
-      } on ApiException catch (error) {
-        expect(error.statusCode, status);
-        expect(error.message, expected);
+        );
+        try {
+          await ApiClient.products();
+          fail('Expected an ApiException');
+        } on ApiException catch (error) {
+          expect(error.statusCode, status);
+          expect(error.message, expected);
+        }
       }
-    }
 
-    await expectMessage({'detail': 'Sale not found.'}, 404, 'Sale not found.');
-    await expectMessage(
-      {
-        'detail': [
-          {'loc': ['body', 'amount'], 'msg': 'Input should be a valid number'},
-        ],
-      },
-      422,
-      'Input should be a valid number',
-    );
-    await expectMessage({'message': 'Something else'}, 400, 'Something else');
-    await expectMessage('plain text error', 400, 'plain text error');
-    await expectMessage(['unexpected', 'array'], 500, 'unexpected');
-    await expectMessage({'unrelated': true}, 400, 'Request failed.');
-    await expectMessage(null, 502, 'Request failed.');
-  });
+      await expectMessage(
+        {'detail': 'Sale not found.'},
+        404,
+        'Sale not found.',
+      );
+      await expectMessage(
+        {
+          'detail': [
+            {
+              'loc': ['body', 'amount'],
+              'msg': 'Input should be a valid number',
+            },
+          ],
+        },
+        422,
+        'Input should be a valid number',
+      );
+      await expectMessage({'message': 'Something else'}, 400, 'Something else');
+      await expectMessage('plain text error', 400, 'plain text error');
+      await expectMessage(['unexpected', 'array'], 500, 'unexpected');
+      await expectMessage({'unrelated': true}, 400, 'Request failed.');
+      await expectMessage(null, 502, 'Request failed.');
+    },
+  );
 }
 
 http.Request? _lastLoginRequest;
@@ -771,17 +1522,23 @@ Future<http.Response> _mockApi(http.Request request) async {
         ..._laybySale,
         'layby_settled': false,
         'payments': [
-          {'id': 'pay-1', 'sale_id': 'sale-layby-1', 'amount': 100, 'paid_at': '2026-11-10T09:00:00+00:00'},
-          {'id': 'pay-2', 'sale_id': 'sale-layby-1', 'amount': 50, 'paid_at': '2026-11-12T14:30:00+00:00'},
+          {
+            'id': 'pay-1',
+            'sale_id': 'sale-layby-1',
+            'amount': 100,
+            'paid_at': '2026-11-10T09:00:00+00:00',
+          },
+          {
+            'id': 'pay-2',
+            'sale_id': 'sale-layby-1',
+            'amount': 50,
+            'paid_at': '2026-11-12T14:30:00+00:00',
+          },
         ],
       },
     ];
   } else if (path.startsWith('/laybys/') && path.endsWith('/payments')) {
-    body = {
-      ..._laybySale,
-      'layby_deposit': 150,
-      'layby_balance': 200,
-    };
+    body = {..._laybySale, 'layby_deposit': 150, 'layby_balance': 200};
   } else if (path == '/reports') {
     body = _mockReport(
       request.url.queryParameters['start_date']!,
@@ -867,10 +1624,9 @@ Map<String, dynamic> _mockReport(String startText, String endText) {
                   'product_id': item['product_id'],
                   'product_name': item['product_name'],
                   'quantity': item['quantity'],
-                  'category': _products
-                      .firstWhere(
-                        (product) => product['id'] == item['product_id'],
-                      )['category'],
+                  'category': _products.firstWhere(
+                    (product) => product['id'] == item['product_id'],
+                  )['category'],
                   'sub_category': '',
                 },
           ],

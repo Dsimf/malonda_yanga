@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -179,12 +180,11 @@ class ApiClient {
     String productId,
     String variantId,
     Map<String, Object?> data,
-  ) async =>
-      (await _send(
-        'PATCH',
-        '/products/$productId/variants/$variantId',
-        body: data,
-      )) as Map<String, dynamic>;
+  ) async => (await _send(
+    'PATCH',
+    '/products/$productId/variants/$variantId',
+    body: data,
+  )) as Map<String, dynamic>;
 
   /// Deletes a single size/colour variant from a product.
   static Future<void> deleteProductVariant(
@@ -200,6 +200,15 @@ class ApiClient {
   ) async =>
       ((await _send('GET', '/products/$productId/stock-movements')) as List)
           .cast<Map<String, dynamic>>();
+
+  /// Stock movements since the selected inventory-report period began.
+  static Future<List<Map<String, dynamic>>> inventoryStockMovements({
+    required DateTime start,
+  }) async => ((await _send(
+    'GET',
+    '/inventory/stock-movements',
+    query: {'start_date': start.toIso8601String().substring(0, 10)},
+  )) as List).cast<Map<String, dynamic>>();
 
   /// 30-day sales performance + recent stock movements for one product,
   /// shown on the inventory report page.
@@ -253,11 +262,16 @@ class ApiClient {
   // ============================================================================
 
   /// Checks what items from a sale are eligible for return.
-  static Future<Map<String, dynamic>> getReturnEligibility(String saleId) async =>
-      (await _send('GET', '/sales/$saleId/return-eligibility')) as Map<String, dynamic>;
+  static Future<Map<String, dynamic>> getReturnEligibility(
+    String saleId,
+  ) async =>
+      (await _send('GET', '/sales/$saleId/return-eligibility'))
+          as Map<String, dynamic>;
 
   /// Creates a return/exchange transaction.
-  static Future<Map<String, dynamic>> createReturn(Map<String, dynamic> data) async =>
+  static Future<Map<String, dynamic>> createReturn(
+    Map<String, dynamic> data,
+  ) async =>
       (await _send('POST', '/returns', body: data)) as Map<String, dynamic>;
 
   /// Lists returns with optional filters.
@@ -289,25 +303,29 @@ class ApiClient {
     String returnId,
     Map<String, dynamic> data,
   ) async =>
-      (await _send('POST', '/returns/$returnId/refund', body: data)) as Map<String, dynamic>;
+      (await _send('POST', '/returns/$returnId/refund', body: data))
+          as Map<String, dynamic>;
 
   /// Processes an exchange for a return.
   static Future<Map<String, dynamic>> processExchange(
     String returnId,
     Map<String, dynamic> data,
   ) async =>
-      (await _send('POST', '/returns/$returnId/exchange', body: data)) as Map<String, dynamic>;
+      (await _send('POST', '/returns/$returnId/exchange', body: data))
+          as Map<String, dynamic>;
 
   /// Completes a return (updates stock, creates movements).
   static Future<Map<String, dynamic>> completeReturn(String returnId) async =>
-      (await _send('POST', '/returns/$returnId/complete', body: {})) as Map<String, dynamic>;
+      (await _send('POST', '/returns/$returnId/complete', body: {}))
+          as Map<String, dynamic>;
 
   /// Owner approves or rejects a high-value return.
   static Future<Map<String, dynamic>> approveReturn(
     String returnId,
     Map<String, dynamic> data,
   ) async =>
-      (await _send('POST', '/returns/$returnId/approve', body: data)) as Map<String, dynamic>;
+      (await _send('POST', '/returns/$returnId/approve', body: data))
+          as Map<String, dynamic>;
 
   static Future<List<Map<String, dynamic>>> laybys() async =>
       ((await _send('GET', '/laybys')) as List).cast<Map<String, dynamic>>();
@@ -363,17 +381,19 @@ class ApiClient {
     'GET',
     '/expenses',
     query: {'start_date': _dateOnly(start), 'end_date': _dateOnly(end)},
-  )) as List)
-      .cast<Map<String, dynamic>>();
+  )) as List).cast<Map<String, dynamic>>();
 
   static Future<Map<String, dynamic>> createExpense(
     Map<String, Object?> data,
-  ) async => (await _send('POST', '/expenses', body: data)) as Map<String, dynamic>;
+  ) async =>
+      (await _send('POST', '/expenses', body: data)) as Map<String, dynamic>;
 
   static Future<Map<String, dynamic>> updateExpense(
     String id,
     Map<String, Object?> data,
-  ) async => (await _send('PATCH', '/expenses/$id', body: data)) as Map<String, dynamic>;
+  ) async =>
+      (await _send('PATCH', '/expenses/$id', body: data))
+          as Map<String, dynamic>;
 
   static Future<void> deleteExpense(String id) async {
     await _send('DELETE', '/expenses/$id');
@@ -389,11 +409,7 @@ class ApiClient {
   }) async => (await _send(
     'POST',
     '/employees',
-    body: {
-      'display_name': displayName,
-      'email': email,
-      'password': password,
-    },
+    body: {'display_name': displayName, 'email': email, 'password': password},
   )) as Map<String, dynamic>;
 
   static Future<void> deleteEmployee(String id) async {
@@ -446,7 +462,8 @@ class ApiClient {
     // (error_code "bad_jwt", "JWT expired", signature errors, ...), so
     // treat either status as an expired session and try to refresh it.
     final bodyLower = response.body.toLowerCase();
-    final isBadJwt = response.statusCode == 401 ||
+    final isBadJwt =
+        response.statusCode == 401 ||
         (response.statusCode == 403 &&
             (bodyLower.contains('bad_jwt') ||
                 bodyLower.contains('jwt') ||

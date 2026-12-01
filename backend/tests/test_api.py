@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -321,6 +322,11 @@ class ApiTests(unittest.TestCase):
                     }
                 ]
             if path == "/rest/v1/sale_items":
+                self.assertEqual(
+                    kwargs["params"]["select"],
+                    "sale_id,product_id,product_name,quantity,unit_price,unit_cost,"
+                    "variant_id,size,color",
+                )
                 return [
                     {
                         "sale_id": "sale-id",
@@ -329,6 +335,9 @@ class ApiTests(unittest.TestCase):
                         "quantity": 2,
                         "unit_price": 120,
                         "unit_cost": 80,
+                        "variant_id": "variant-id",
+                        "size": "M",
+                        "color": "Black",
                     }
                 ]
             if path == "/rest/v1/products":
@@ -357,6 +366,46 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(report["total_discounts"], 24)
         self.assertEqual(report["net_profit"], 80)
         self.assertEqual(report["top_products"][0]["quantity"], 2)
+        self.assertEqual(report["items"][0]["variant_id"], "variant-id")
+        self.assertEqual(report["items"][0]["size"], "M")
+        self.assertEqual(report["items"][0]["color"], "Black")
+
+    def test_inventory_stock_movements_are_shop_scoped_and_period_filtered(self) -> None:
+        movements = [
+            {
+                "product_id": PRODUCT_ID,
+                "variant_id": "variant-id",
+                "movement_type": "sale",
+                "quantity_delta": -2,
+                "created_at": "2026-12-01T10:00:00+00:00",
+                "sale_id": "sale-id",
+            }
+        ]
+
+        async def fake_request(method, path, **kwargs):
+            if path == "/rest/v1/shops":
+                return [SHOP]
+            if path == "/rest/v1/stock_movements":
+                self.assertEqual(method, "GET")
+                self.assertEqual(kwargs["params"]["shop_id"], f"eq.{SHOP_ID}")
+                self.assertEqual(
+                    kwargs["params"]["created_at"],
+                    f"gte.{main._zambia_boundary(date(2026, 12, 1))}",
+                )
+                self.assertEqual(kwargs["params"]["order"], "created_at.asc,id.asc")
+                self.assertEqual(kwargs["params"]["limit"], "1000")
+                self.assertEqual(kwargs["params"]["offset"], "0")
+                return movements
+            self.fail(f"Unexpected Supabase request: {method} {path}")
+
+        with patch.object(main, "supabase_request", side_effect=fake_request):
+            response = self.client.get(
+                "/inventory/stock-movements",
+                params={"start_date": "2026-12-01"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), movements)
 
     def test_reports_subtracts_expenses_for_employee(self) -> None:
         async def fake_request(method, path, **kwargs):
