@@ -1812,6 +1812,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                   final viewButton = IconButton(
                     key: Key('viewSale$saleId'),
                     tooltip: 'View sale details',
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     onPressed: _openingReturnSaleId != null
                         ? null
                         : () => _showSaleDetails(sale),
@@ -1824,6 +1827,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                   final returnButton = IconButton(
                     key: Key('returnSale$saleId'),
                     tooltip: 'Return / Exchange',
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     onPressed: _openingReturnSaleId != null
                         ? null
                         : () => _openReturnWorkflow(sale),
@@ -1842,6 +1848,9 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                   final deleteButton = IconButton(
                     key: Key('deleteSale$saleId'),
                     tooltip: 'Delete sale',
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     onPressed: _deleting ? null : () => _deleteSale(sale),
                     icon: _deleting
                         ? const SizedBox(
@@ -1877,10 +1886,18 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                       ],
                     );
                   }
+                  // Wide layout: the action buttons must never be squeezed to
+                  // zero width (they were rendered but invisible on Windows).
+                  // Keep them fixed-size and let the details text shrink.
                   return Row(
                     children: [
                       leadingIcon,
-                      Expanded(child: saleDetails),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: saleDetails,
+                        ),
+                      ),
                       amount,
                       const SizedBox(width: 6),
                       viewButton,
