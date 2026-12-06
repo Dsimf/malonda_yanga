@@ -1706,8 +1706,8 @@ class _SalesLogCardState extends State<_SalesLogCard> {
               decoration: const BoxDecoration(
                 border: Border(bottom: BorderSide(color: ShopColors.pale)),
               ),
-              child: Builder(
-                builder: (context) {
+              child: LayoutBuilder(
+                builder: (context, constraints) {
                   final items =
                       (sale['items'] as List<dynamic>?)
                           ?.whereType<Map<String, dynamic>>()
@@ -1855,7 +1855,7 @@ class _SalesLogCardState extends State<_SalesLogCard> {
                             size: 19,
                           ),
                   );
-                  if (MediaQuery.sizeOf(context).width < 600) {
+                  if (constraints.maxWidth < 600) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

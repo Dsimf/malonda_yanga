@@ -1434,7 +1434,7 @@ void main() {
   testWidgets('sales log shows each customer name and walk-in fallback', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.physicalSize = const Size(1200, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -1492,7 +1492,11 @@ void main() {
     );
     await ApiClient.login('owner@example.com', 'demo-password');
 
-    await tester.pumpWidget(const MaterialApp(home: ReportsPage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Center(child: SizedBox(width: 650, child: ReportsPage())),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Sales Log'), 300);
     await tester.pumpAndSettle();
